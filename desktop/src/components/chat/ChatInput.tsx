@@ -1159,7 +1159,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
       : undefined
     const createOptions = repository || permissionMode || isAntigravity
       ? {
-          ...(repository ? { repository: isAntigravity ? { ...repository, worktree: false } : repository } : {}),
+          ...(repository ? { repository } : {}),
           ...(permissionMode ? { permissionMode } : {}),
           ...(isAntigravity ? {
             launchProviderId: ANTIGRAVITY_ACP_PROVIDER_ID,
@@ -2486,7 +2486,6 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
               useWorktree={launchUseWorktree}
               onUseWorktreeChange={setLaunchUseWorktree}
               onLaunchReadyChange={setLaunchReady}
-              worktreeSupported={!isAntigravity}
               disabled={isActive || launchTransitioning}
               placement={useCompactControls ? 'outside' : 'toolbar'}
             />
