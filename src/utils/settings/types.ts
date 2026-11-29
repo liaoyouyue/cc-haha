@@ -794,8 +794,8 @@ export const SettingsSchema = lazySchema(() =>
       effortLevel: z
         .enum(
           process.env.USER_TYPE === 'ant'
-            ? ['low', 'medium', 'high', 'max']
-            : ['low', 'medium', 'high'],
+            ? ['low', 'medium', 'high', 'max', 'auto']
+            : ['low', 'medium', 'high', 'auto'],
         )
         .optional()
         .catch(undefined)
@@ -854,7 +854,7 @@ export const SettingsSchema = lazySchema(() =>
               // tools/AgentTool/builtInAgentOverrides.ts asserts they match.
               effort: z
                 .union([
-                  z.enum(['low', 'medium', 'high', 'xhigh', 'max']),
+                  z.enum(['low', 'medium', 'high', 'xhigh', 'max', 'auto']),
                   z.number().int(),
                 ])
                 .optional()

@@ -1,3 +1,5 @@
+import { t } from './i18n.js'
+
 export type PermissionDecision = {
   requestId: string
   allowed: boolean
@@ -64,12 +66,12 @@ export function formatPermissionInstructions(requestId: string, options: { pendi
     return `当前有多个待审批请求，请使用带请求 ID 的命令：\n/allow ${requestId}、/always ${requestId}、/deny ${requestId}。`
   }
   return [
-    shortcuts,
-    `也可回复 /allow ${requestId}、/always ${requestId}、/deny ${requestId}。`,
+    t('permission.hint'),
+    t('permission.hintAlt', { requestId }),
   ].join('\n')
 }
 
 export function formatPermissionDecisionStatus(decision: Pick<PermissionDecision, 'allowed' | 'rule'>): string {
-  if (!decision.allowed) return '❌ 已拒绝'
-  return decision.rule === 'always' ? '♾️ 已永久允许' : '✅ 已允许'
+  if (!decision.allowed) return t('permission.denied')
+  return decision.rule === 'always' ? t('permission.always') : t('permission.allowed')
 }

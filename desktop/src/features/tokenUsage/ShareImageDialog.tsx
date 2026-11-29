@@ -16,7 +16,7 @@ import { loadShareAssets, renderShareImage, type ShareAssets } from './shareImag
 import { resolveShareTheme, type ShareThemeChoice } from './shareImage/theme'
 import type { DailyModelSeries, RankedModel } from './usageModel'
 
-const THEME_LABEL_KEYS: Record<ThemeMode, TranslationKey> = {
+const THEME_LABEL_KEYS: Partial<Record<ThemeMode, TranslationKey>> = {
   white: 'settings.general.appearance.white',
   dark: 'settings.general.appearance.dark',
 }
@@ -168,7 +168,7 @@ export function ShareImageDialog({ open, onClose, stats, models, daily, totalTok
   ]
   const themeOptions = [
     { value: 'current' as ShareThemeChoice, label: t('settings.activity.share.theme.current') },
-    ...THEME_MODES.map((mode) => ({ value: mode as ShareThemeChoice, label: t(THEME_LABEL_KEYS[mode]) })),
+    ...THEME_MODES.filter((mode) => THEME_LABEL_KEYS[mode]).map((mode) => ({ value: mode as ShareThemeChoice, label: t(THEME_LABEL_KEYS[mode]!) })),
   ]
   const ready = Boolean(previewUrl) && !pending && !renderError
 

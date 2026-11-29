@@ -1,5 +1,5 @@
 import { api } from '@/api/client'
-import type { PermissionMode, ReasoningEffortLevel } from '@/types/settings'
+import type { PermissionMode, SelectableEffortLevel } from '@/types/settings'
 
 export type SideChatSession = {
   sessionId: string
@@ -10,7 +10,7 @@ export type SideChatSession = {
   permissionMode?: PermissionMode
   runtimeProviderId?: string | null
   runtimeModelId?: string
-  effortLevel?: ReasoningEffortLevel
+  effortLevel?: SelectableEffortLevel
 }
 export const sideChatsApi = {
   create(parentSessionId: string) {

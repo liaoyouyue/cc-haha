@@ -59,6 +59,8 @@ export type OpenAIChatRequest = {
   tools?: OpenAITool[]
   tool_choice?: unknown
   reasoning_effort?: OpenAIReasoningEffort
+  reasoning?: { effort: OpenAIReasoningEffort }
+  reasoning_split?: boolean
   thinking?: { type: string }
   parallel_tool_calls?: boolean
   service_tier?: 'auto' | 'default' | 'flex' | 'priority'

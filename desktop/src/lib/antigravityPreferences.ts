@@ -1,12 +1,12 @@
 import type { AntigravityModelInfo } from '../types/provider'
-import type { ReasoningEffortLevel } from '../types/settings'
+import type { ReasoningEffortLevel, SelectableEffortLevel } from '../types/settings'
 import { ANTIGRAVITY_ACP_DEFAULT_EFFORTS } from '../constants/antigravityAcp'
 
 export type ComposerEngine = 'cc-haha' | 'antigravity'
 
 export type AntigravitySavedSelection = {
   modelId: string
-  effortLevel?: ReasoningEffortLevel
+  effortLevel?: SelectableEffortLevel
 }
 
 export type AntigravityCachedCatalog = {

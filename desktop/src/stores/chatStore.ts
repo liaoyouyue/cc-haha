@@ -243,6 +243,25 @@ export type PerSessionState = {
    * indicator — same estimation the CLI spinner uses. Reset on each send.
    */
   streamingResponseChars: number
+  /**
+   * Timings the server reported for the last completed turn.
+   *
+   * `decode_ms` spans only the time the model spent emitting tokens, so
+   * `output_tokens / decode_ms` is a real generation rate rather than a number
+   * diluted by prefill and tool execution. Absent when the turn produced no
+   * timed stream (non-streaming fallback, or a CLI too old to report them).
+   */
+  turnTiming?: import('../types/chat').TurnTiming
+  /**
+   * Assistant body text streamed this turn, excluding thinking and tool input.
+   * The rate reader cannot use `streamingResponseChars`: tool input arrives in
+   * one burst per call, so mixing it into a 5-second window measures file size,
+   * not model speed.
+   *
+   * Optional because a session object can be seeded by a caller that predates
+   * this field; readers treat a missing value as zero.
+   */
+  streamingTextChars?: number
   /** Boundary used to discard one failed, side-effect-free stream attempt. */
   streamAttemptStartIndex?: number
   streamAttemptStartResponseChars?: number
@@ -3952,7 +3971,7 @@ export const useChatStore = create<ChatStore>((setState, get) => {
         const supportedEfforts = matchedModel?.supportedReasoningEfforts
         const rawEffort = knownSession.effortLevel ?? antigravity?.currentEffortLevel
         const effortLevel = Array.isArray(supportedEfforts)
-          ? (rawEffort && supportedEfforts.includes(rawEffort) ? rawEffort : matchedModel?.defaultReasoningEffort)
+          ? (rawEffort && rawEffort !== 'auto' && supportedEfforts.includes(rawEffort) ? rawEffort : matchedModel?.defaultReasoningEffort)
           : rawEffort
         const antigravitySelection = reconcileProviderRuntimeSelection(sessionId, {
           providerId: ANTIGRAVITY_ACP_PROVIDER_ID,

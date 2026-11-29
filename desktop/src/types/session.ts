@@ -1,7 +1,7 @@
 import type { ScheduledTaskTrigger } from './task'
 // Source: src/server/services/sessionService.ts
 
-import type { ReasoningEffortLevel } from './settings'
+import type { SelectableEffortLevel } from './settings'
 
 export type AgentProfile = 'standard' | 'lean'
 
@@ -37,7 +37,7 @@ export type SessionListItem = {
   permissionMode?: string
   runtimeProviderId?: string | null
   runtimeModelId?: string
-  effortLevel?: ReasoningEffortLevel
+  effortLevel?: SelectableEffortLevel
   openAIFastMode?: boolean
 }
 
@@ -48,6 +48,8 @@ export type MessageUsage = {
   output_tokens?: number
   cache_read_input_tokens?: number
   cache_creation_input_tokens?: number
+  /** The thinking share of output_tokens; absent when the engine reports no split. */
+  reasoning_tokens?: number
 }
 
 export type MessageEntry = {

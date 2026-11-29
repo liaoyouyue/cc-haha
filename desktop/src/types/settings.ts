@@ -4,6 +4,8 @@ export type PermissionMode = 'default' | 'acceptEdits' | 'auto' | 'plan' | 'bypa
 
 export type EffortLevel = 'low' | 'medium' | 'high' | 'xhigh' | 'max'
 export type ReasoningEffortLevel = EffortLevel
+/** Settings-layer synthetic value: the harness picks the wire level per request. */
+export type SelectableEffortLevel = EffortLevel | 'auto'
 /**
  * The two canonical Direction C (Warm Editorial Studio) palettes: pure white
  * light and matte charcoal dark. Each name matches a `[data-theme]` block in

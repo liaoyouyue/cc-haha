@@ -1495,6 +1495,8 @@ export class SearchService {
       }
       const proc = spawn(cmd, args, {
         stdio: ['ignore', 'pipe', 'pipe'],
+        // ripgrep is a console-subsystem binary and the sidecar has none of
+        // its own, so Windows would give every search a visible window.
         windowsHide: true,
         ...(spawnOptions?.argv0 ? { argv0: spawnOptions.argv0 } : {}),
       })
@@ -1563,6 +1565,8 @@ export class SearchService {
 
       const proc = spawn(cmd, args, {
         stdio: ['ignore', 'pipe', 'pipe'],
+        // ripgrep is a console-subsystem binary and the sidecar has none of
+        // its own, so Windows would give every search a visible window.
         windowsHide: true,
         ...(spawnOptions?.argv0 ? { argv0: spawnOptions.argv0 } : {}),
       })

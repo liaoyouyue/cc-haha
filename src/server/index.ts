@@ -37,6 +37,9 @@ import { localIndexCoordinator } from './services/localIndex/coordinator.js'
 import { searchContentCoordinator } from './services/localIndex/searchContentCoordinator.js'
 import { conversationService } from './services/conversationService.js'
 import { cancelAntigravityLogin } from './services/antigravityAcp.js'
+// Side-effect import: writes the 真实之眼 worker + MCP scripts the registered
+// MCP server imports. Nothing else in the app uses this module.
+import './services/visualGuardService.js'
 import { OPENAI_CODEX_REDIRECT_PATH } from '../services/openaiAuth/client.js'
 import { ensureDesktopCliLauncherInstalled } from './services/desktopCliLauncherService.js'
 import { enableConfigs } from '../utils/config.js'
@@ -768,6 +771,7 @@ export function startServer(port = PORT, host = HOST) {
     const disposeCollaboration = configureSessionCollaborationHost(localConnectHost, server.port)
     const disposeScheduledTaskHost = configureScheduledTaskHost(localConnectHost, server.port)
     const disposeBrowserUseHost = configureBrowserUseHost(localConnectHost, server.port)
+
     const disposeMcpHostProxy = configureMcpHostProxy()
     const stop = server.stop.bind(server)
     server.stop = (closeActiveConnections?: boolean) => {
@@ -775,6 +779,7 @@ export function startServer(port = PORT, host = HOST) {
       disposeCollaboration()
       disposeScheduledTaskHost()
       disposeBrowserUseHost()
+
       disposeMcpHostProxy()
       publicAccess.disable()
       broker.closeAll()

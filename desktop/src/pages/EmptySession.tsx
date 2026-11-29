@@ -227,7 +227,7 @@ function resolveAntigravityDraftSelection(antigravity: AntigravityStatus | undef
         supportedEfforts[0],
       ]
       effortLevel = candidates.find((candidate): candidate is NonNullable<RuntimeSelection['effortLevel']> =>
-        candidate !== undefined && supportedEfforts.includes(candidate),
+        candidate !== undefined && supportedEfforts.includes(candidate as (typeof supportedEfforts)[number]),
       )
     }
   } else {

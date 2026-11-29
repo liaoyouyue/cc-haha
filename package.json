@@ -53,7 +53,8 @@
     "check:agent-desktop": "bun run scripts/pr/run-agent-desktop-checks.ts",
     "check:swift": "bun run scripts/pr/run-swift-checks.ts",
     "check:computer-use-live-smoke": "bun run scripts/quality-gate/computer-use-live-smoke.ts",
-    "check:computer-use-signed-chain": "bun run scripts/quality-gate/computer-use-signed-chain.ts"
+    "check:computer-use-signed-chain": "bun run scripts/quality-gate/computer-use-signed-chain.ts",
+    "test:evolution-regression": "bun test --timeout=120000 scripts/issue-router scripts/quality-gate/computer-use-live-smoke.test.ts src/utils/hooks/execPromptHook.test.ts"
   },
   "dependencies": {
     "@anthropic-ai/sandbox-runtime": "^0.0.44",

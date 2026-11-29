@@ -68,6 +68,7 @@ import { MEMORY_TYPE_VALUES } from '../../utils/memory/types.js'
 import {
   createCompactBoundaryMessage,
   createUserMessage,
+  findLastAssistantWithText,
   getAssistantMessageText,
   getMessagesAfterCompactBoundary,
   isCompactBoundaryMessage,
@@ -443,6 +444,13 @@ function stripStaleUsageFromPreservedMessages(messages: Message[]): Message[] {
     }
   })
 }
+
+/**
+ * Moved to utils/messages.ts (#1468) so AgentTool, forkedAgent, Stop hooks and
+ * the swarm runner share one implementation; re-exported to keep the compaction
+ * import surface stable.
+ */
+export { findLastAssistantWithText }
 
 /**
  * Build the base post-compact messages array from a CompactionResult.
@@ -1305,7 +1313,17 @@ function selectCompactSummaryResponse(
     block => block.type !== 'text' || block.text.trim() !== '',
   )) return next
   if (current.isApiErrorMessage) return current
-  if (current.message.id !== next.message.id || current.requestId !== next.requestId) return next
+  const currentHasText = current.message.content.some(
+    block => block.type !== 'text' || block.text.trim() !== '',
+  )
+  // A blank message must never displace a real summary, even when it arrives as
+  // a separate message (a fork yields one assistant message per content block,
+  // each with its own message id). The one exception is a truncated response:
+  // an empty continuation there means the retry produced nothing, so the blank
+  // replaces the partial text and the caller sees an incomplete summary.
+  if (!currentHasText) return next
+  if (current.message.stop_reason === 'max_tokens') return next
+  if (current.message.id !== next.message.id || current.requestId !== next.requestId) return current
   // message_delta updates only the last block. Keep its terminal metadata with
   // the selected text, without changing the fork's messages or transcript.
   return { ...current, message: { ...next.message, content: current.message.content } }

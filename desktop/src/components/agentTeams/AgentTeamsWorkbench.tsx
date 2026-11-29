@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
+import { teamPlansApi } from '../../api/teamPlans'
 import { ChevronLeft, ChevronRight, Pause, Play, Radio, X } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
 import { IconButton } from '@/components/ui/IconButton'
@@ -13,6 +14,7 @@ import type {
   TeamWorkbenchTask,
 } from '../../types/team'
 import { AgentTeamsCanvas } from './AgentTeamsCanvas'
+
 import { AgentTeamsCommunicationFeed } from './AgentTeamsCommunicationFeed'
 import { AgentTeamsMemberInspector } from './AgentTeamsMemberInspector'
 import { AgentTeamsRuntimeControls } from './AgentTeamsRuntimeControls'
@@ -128,9 +130,29 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
   )
   const setHistoryIndex = useTeamStore((state) => state.setWorkbenchHistoryIndex)
   const openMemberSession = useTeamStore((state) => state.openMemberSession)
+  const memberTaskAnchorsByMemberSession = useTeamStore((state) => state.memberTaskAnchorsBySession)
   const leadIsStreaming = useChatStore(
     (state) => (state.sessions[sessionId]?.chatState ?? 'idle') !== 'idle',
   )
+  // Latest in_progress TaskUpdate anchor per task across member sessions,
+  // for elapsed labels on canvas task cards.
+  const taskStartTimes = useMemo(() => {
+    const map = new Map<string, string>()
+    const memberSessions = (timeline?.snapshots ?? []).flatMap((snapshot) =>
+      snapshot.team.members.map((member) => member.sessionId).filter((value): value is string => Boolean(value)),
+    )
+    for (const memberSessionId of memberSessions) {
+      const anchors = memberTaskAnchorsByMemberSession[memberSessionId]
+      if (!anchors) continue
+      for (const anchor of anchors) {
+        if (anchor.status !== 'in_progress') continue
+        const existing = map.get(anchor.taskId)
+        if (!existing || anchor.timestamp > existing) map.set(anchor.taskId, anchor.timestamp)
+      }
+    }
+    return map
+  }, [timeline, memberTaskAnchorsByMemberSession])
+
   const [communicationOpen, setCommunicationOpen] = useState(false)
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null)
   const [selectedTask, setSelectedTask] = useState<TeamWorkbenchTask | null>(null)
@@ -140,6 +162,8 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
   const [feedFocusedTaskId, setFeedFocusedTaskId] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
   const seenMessageIdsRef = useRef<Set<string> | null>(null)
+  const [planState, setPlanState] = useState<string | null>(null)
+  const [stopping, setStopping] = useState(false)
 
   const snapshots = timeline?.snapshots ?? []
   const latestIndex = snapshots.length - 1
@@ -209,6 +233,24 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
     if (followingLive) setPlaying(false)
   }, [followingLive])
 
+  const leadSessionId = snapshot?.team.leadSessionId ?? sessionId
+  const hasSnapshot = Boolean(snapshot)
+  useEffect(() => {
+    if (!hasSnapshot || !followingLive) return
+    let cancelled = false
+    const load = () => {
+      void teamPlansApi.get(leadSessionId)
+        .then(({ plan }) => { if (!cancelled) setPlanState(plan?.state ?? null) })
+        .catch(() => { if (!cancelled) setPlanState(null) })
+    }
+    load()
+    const timer = window.setInterval(load, 5000)
+    return () => {
+      cancelled = true
+      window.clearInterval(timer)
+    }
+  }, [hasSnapshot, followingLive, leadSessionId])
+
   if (!snapshot) {
     return (
       <section
@@ -265,6 +307,18 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
     ? 100
     : Math.max(0, Math.min(100, (timelineValue / timelineExtent) * 100))
 
+  const stopTeam = async () => {
+    if (stopping) return
+    setStopping(true)
+    try {
+      const { plan } = await teamPlansApi.get(leadSessionId)
+      if (plan) await teamPlansApi.act(plan, 'stop', crypto.randomUUID())
+    } catch (error) {
+      console.error('[AgentTeamsWorkbench] cannot stop the team', error)
+    } finally {
+      setStopping(false)
+    }
+  }
   const enterReplay = () => {
     setPlaying(false)
     setHistoryIndex(sessionId, Math.max(0, selectedIndex))
@@ -366,9 +420,15 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
               label={t('agentTeams.stats.completed')}
               value={`${counts.completed}/${snapshot.tasks.length}`}
             />
-            <TimelineStat label={t('agentTeams.stats.running')} value={counts.running} tone="info" />
-            <TimelineStat label={t('agentTeams.stats.available')} value={counts.open} />
-            <TimelineStat label={t('agentTeams.stats.blocked')} value={counts.blocked} tone="muted" />
+            {snapshot.deletedAt ? (
+              <TimelineStat label={t('agentTeams.task.unfinishedAtEnd')} value={snapshot.tasks.length - counts.completed} />
+            ) : (
+              <>
+                <TimelineStat label={t('agentTeams.stats.running')} value={counts.running} tone="info" />
+                <TimelineStat label={t('agentTeams.stats.available')} value={counts.open} />
+                <TimelineStat label={t('agentTeams.stats.blocked')} value={counts.blocked} tone="muted" />
+              </>
+            )}
           </div>
 
           {followingLive ? (
@@ -385,6 +445,18 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
               <Button variant="secondary" size="sm" className="shrink-0 whitespace-nowrap" onClick={enterReplay}>
                 {t('agentTeams.reviewHistory')}
               </Button>
+              {planState === 'running' || planState === 'launching' ? (
+                <Button
+                  data-testid="agent-teams-stop-team"
+                  variant="danger-outline"
+                  size="sm"
+                  className="shrink-0 whitespace-nowrap"
+                  disabled={stopping}
+                  onClick={() => void stopTeam()}
+                >
+                  {stopping ? t('agentTeams.stoppingTeam') : t('agentTeams.stopTeam')}
+                </Button>
+              ) : null}
               <div className="shrink-0 border-l border-[var(--color-border)] pl-3.5">
                 <TimelineStat label={t('agentTeams.live.elapsed')} value={formatDuration(elapsed)} />
               </div>
@@ -515,6 +587,7 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
             leadIsStreaming={leadIsStreaming}
             activeMessageId={activeMessageId}
             focusedTaskId={feedFocusedTaskId}
+            taskStartTimes={taskStartTimes}
             selectedMemberId={selectedMemberId}
             onSelectMember={(member) => selectMember(member)}
             onSelectTask={setSelectedTask}

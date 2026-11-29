@@ -21,6 +21,8 @@ import {
   type LiveAppState,
   type SystemSnapshot,
 } from './computer-use-live-smoke.js'
+import { join } from 'node:path'
+import { tmpdir } from 'node:os'
 
 const initialSystemSnapshot: SystemSnapshot = {
   frontmost: {
@@ -148,33 +150,33 @@ describe('computer-use live smoke path confinement', () => {
   test('derives the fixture and this process daemon artifacts deterministically', () => {
     expect(
       deriveLiveSmokePaths(
-        '/tmp/cc-haha-cu-live-smoke-ABC123',
+        join(tmpdir(), 'cc-haha-cu-live-smoke-ABC123'),
         '/Users/test/.claude/.runtime',
         4321,
       ),
     ).toEqual({
-      runDirectory: '/tmp/cc-haha-cu-live-smoke-ABC123',
+      runDirectory: join(tmpdir(), 'cc-haha-cu-live-smoke-ABC123'),
       fixturePath:
-        '/tmp/cc-haha-cu-live-smoke-ABC123/computer-use-smoke-fixture.txt',
+        join(tmpdir(), 'cc-haha-cu-live-smoke-ABC123', 'computer-use-smoke-fixture.txt'),
       targetIdentityPath:
-        '/tmp/cc-haha-cu-live-smoke-ABC123/.textedit-identity.json',
+        join(tmpdir(), 'cc-haha-cu-live-smoke-ABC123', '.textedit-identity.json'),
       daemonSocket:
-        '/Users/test/.claude/.runtime/cu-helper.daemon.4321.1.sock',
+        join('/Users/test/.claude/.runtime', 'cu-helper.daemon.4321.1.sock'),
       daemonPidfile:
-        '/Users/test/.claude/.runtime/cu-helper.daemon.4321.1.sock.pid',
+        join('/Users/test/.claude/.runtime', 'cu-helper.daemon.4321.1.sock.pid'),
     })
   })
 
   test('accepts only one generated child directory directly beneath /tmp', () => {
     expect(() =>
-      assertSafeRunDirectory('/tmp/cc-haha-cu-live-smoke-ABC123'),
+      assertSafeRunDirectory(join(tmpdir(), 'cc-haha-cu-live-smoke-ABC123')),
     ).not.toThrow()
 
     for (const unsafe of [
       '/',
       '/tmp',
-      '/tmp/cc-haha-cu-live-smoke-',
-      '/tmp/cc-haha-cu-live-smoke-ABC123/..',
+      join(tmpdir(), 'cc-haha-cu-live-smoke-'),
+      join(tmpdir(), 'cc-haha-cu-live-smoke-ABC123', '..'),
       '/var/tmp/cc-haha-cu-live-smoke-ABC123',
       '/tmp/other-ABC123',
     ]) {

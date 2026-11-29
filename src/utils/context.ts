@@ -1,3 +1,4 @@
+import { getProviderRuntimeEnvironment } from '../services/api/providerRuntimeContext.js'
 // biome-ignore-all assist/source/organizeImports: ANT-ONLY import markers must not be reordered
 import { CONTEXT_1M_BETA_HEADER } from '../constants/betas.js'
 import { getGrokContextWindowForModel } from '../services/grokAuth/models.js'
@@ -48,7 +49,7 @@ export const ESCALATED_MAX_TOKENS = 64_000
  * Used by C4E admins to disable 1M context for HIPAA compliance.
  */
 export function is1mContextDisabled(): boolean {
-  return isEnvTruthy(process.env.CLAUDE_CODE_DISABLE_1M_CONTEXT)
+  return isEnvTruthy(getProviderRuntimeEnvironment().CLAUDE_CODE_DISABLE_1M_CONTEXT)
 }
 
 export function has1mContext(model: string): boolean {
@@ -95,9 +96,9 @@ export function getContextWindowForModel(
   // while still using a 1M-capable endpoint.
   if (
     process.env.USER_TYPE === 'ant' &&
-    process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS
+    getProviderRuntimeEnvironment().CLAUDE_CODE_MAX_CONTEXT_TOKENS
   ) {
-    const override = parseInt(process.env.CLAUDE_CODE_MAX_CONTEXT_TOKENS, 10)
+    const override = parseInt(getProviderRuntimeEnvironment().CLAUDE_CODE_MAX_CONTEXT_TOKENS, 10)
     if (!isNaN(override) && override > 0) {
       return override
     }
@@ -457,6 +458,19 @@ export function getModelMaxOutputTokens(model: string): {
   if (configured !== undefined) {
     upperLimit = configured
     defaultTokens = Math.min(defaultTokens, upperLimit)
+  }
+
+  // 3P fallback: a model with a known 1M context window but no explicit
+  // Claude output tier above fell through to the 64k default. Let the
+  // context window bound the output ceiling instead (capped at 128k so a
+  // single answer can't consume a full 1M window). Claude-tier models keep
+  // their explicit limits above.
+  if (!m.startsWith('claude-')) {
+    const builtIn = getBuiltInModelContextWindow(model)
+    if (builtIn !== undefined && builtIn > upperLimit) {
+      upperLimit = Math.min(builtIn, 128_000)
+      defaultTokens = Math.min(defaultTokens, upperLimit)
+    }
   }
 
   return { default: defaultTokens, upperLimit }

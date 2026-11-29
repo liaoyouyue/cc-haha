@@ -48,6 +48,10 @@ import type {
 // 12: project the immutable conversation agent profile; legacy sessions use standard.
 // 13: a reply's usage is the per-field maximum over its content-block lines, not its first line;
 //     rebuild the persisted per-model tokens and dollars that under-counted zero-first replies.
+// (fork) upstream v13/v14 collision note:
+// 14: the fork had already used 13 for a different algorithm ("fork of upstream v12"), so the
+//     upstream 13 above collides with it. Bump so the coordinator rebuilds sources stamped
+//     under either meaning.
 // 14: Fable 5.2 gained its own pricing ($8/$40, not the Fable 5 prefix's $10/$50); rebuild the
 //     persisted per-model dollars of sessions that already ran it.
 // 15: conversation entries whose nested message.role is omitted or blank fall back to entry.type;

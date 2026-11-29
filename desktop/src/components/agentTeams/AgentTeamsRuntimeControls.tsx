@@ -15,7 +15,7 @@ import { useProviderStore } from '@/stores/providerStore'
 import { useTeamStore, memberSessionId } from '@/stores/teamStore'
 import { EMPTY_TEAM_RUNTIME_CONTROL, teamRuntimeControlKey, teamRuntimeScope, useTeamRuntimeControlStore } from '@/stores/teamRuntimeControlStore'
 import type { RuntimeSelection } from '@/types/runtime'
-import type { ReasoningEffortLevel } from '@/types/settings'
+import type { SelectableEffortLevel } from '@/types/settings'
 import type { TeamDetail, TeamMember } from '@/types/team'
 import { normalizeModelReasoningEffort } from '../../../../src/shared/modelReasoning'
 import type { TeamRuntimeControlView } from '../../../../src/shared/teamRuntimeControl'
@@ -113,12 +113,12 @@ export function AgentTeamsRuntimeControls({ team, readOnly = false }: { team: Te
     })
     setSaveError(null)
   }
-  const updateSelectedEffort = (level: ReasoningEffortLevel) => {
+  const updateSelectedEffort = (level: SelectableEffortLevel) => {
     if (!canEdit || saving) return
     setDrafts(current => Object.fromEntries(Object.entries(current).map(([id, runtime]) => {
       if (!selected.includes(id)) return [id, runtime]
       const provider = providers.find(candidate => candidate.id === runtime.providerId)
-      const effortLevel = provider
+      const effortLevel = provider && level !== 'auto'
         ? normalizeModelReasoningEffort(runtime.modelId, level, provider.apiFormat, getProviderModelCapabilityOverride(provider, runtime.modelId), getBundledPresetReasoningProviderKind(provider.presetId))
         : level
       return [id, effortLevel ? { ...runtime, effortLevel } : runtime]

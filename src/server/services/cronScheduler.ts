@@ -1,6 +1,13 @@
 import { DesktopUiPreferencesService } from './desktopUiPreferencesService.js'
 import { validateProjectAdditionalDirectories } from './projectDirectories.js'
 import { ProjectDirectoryIoError, readProjectDirectory } from '../../services/mcp/projectDirectoryIo.js'
+
+/**
+ * In-process autoevo tasks. They run the self-check / upstream watch inside
+ * this process and never auto-deploy: deployment stays a manual human step.
+ */
+const AUTOEVO_TASK_NAMES = new Set(['cchh-self-check', 'cchh-upstream-watch'])
+
 /**
  * CronScheduler — Execution engine for scheduled tasks
  *
@@ -606,6 +613,13 @@ export class CronScheduler {
       console.error('[CronScheduler] Error cleaning up stale runs:', err),
     )
     migrationMaintenance.track(this.recoverSessionTaskReceipts()).catch(error => console.error('[CronScheduler] Cannot recover scheduled receipts:', error))
+    // Recover autoevo work interrupted by a crash, once per process. Skipped
+    // unless a state dir is configured, so tests and read-only runs stay clean.
+    if (process.env.AUTOVEVO_STATE_DIR) {
+      void import('../../../scripts/autoevo/dispatch-one.ts')
+        .then(m => m.recoverAutoevoOnce())
+        .catch(err => console.error('[CronScheduler] autoevo recovery skipped:', err))
+    }
     this.intervalId = setInterval(() => this.tick(), 60_000)
     // Immediate first check
     this.tick()
@@ -675,7 +689,10 @@ export class CronScheduler {
           // Record the minute key BEFORE firing to prevent double-fire
           this.lastFiredMinuteKey.set(task.id, currentKey)
           // Fire and forget — don't await; we want all matching tasks to start
-          this.executeTask(task).catch((err) => {
+          const fire = task.name && AUTOEVO_TASK_NAMES.has(task.name)
+            ? this.runAutoevoTask(task, now.toISOString())
+            : this.executeTask(task)
+          fire.catch((err) => {
             console.error(
               `[CronScheduler] Unhandled error executing task ${task.id}:`,
               err,
@@ -686,6 +703,20 @@ export class CronScheduler {
     } catch (err) {
       console.error('[CronScheduler] Error during tick:', err)
     }
+  }
+
+  /**
+   * Run an autoevo task in-process. Same persisted lastFiredAt as ordinary
+   * tasks, so same-minute and cross-process duplicate guards still apply.
+   */
+  private async runAutoevoTask(task: CronTask, firedAt: string): Promise<void> {
+    await this.cronService.updateLastFired(task.id, firedAt)
+    const { runAutoevoTaskByName } = await import('../../../scripts/autoevo/dispatch-one.ts')
+    const result = await runAutoevoTaskByName(task.name!, {
+      repoRoot: process.env.AUTOVEVO_REPO_ROOT,
+      upstreamRef: process.env.AUTOVEVO_UPSTREAM_REF,
+    })
+    console.log(`[CronScheduler] autoevo ${task.name}: ${result.status} (attempts=${result.attempts})`)
   }
 
   /**

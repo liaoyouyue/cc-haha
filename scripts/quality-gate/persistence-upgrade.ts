@@ -9,6 +9,10 @@ type Check = {
 const rootDir = process.cwd()
 const checks: Check[] = [
   {
+    title: 'Built-in agent provider overrides inherit providers in legacy model-only settings',
+    command: ['bun', 'test', './src/utils/settings/__tests__/builtInAgentOverrides.schema.test.ts', './src/tools/AgentTool/builtInAgentOverrides.test.ts'],
+  },
+  {
     title: 'WeChat delivery journal and media preference schema upgrades preserve old fixtures',
     command: ['bun', 'test', './adapters/wechat/__tests__/delivery-store.test.ts', './adapters/wechat/__tests__/media-preferences.test.ts'],
   },

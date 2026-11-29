@@ -1,4 +1,5 @@
 import { readProviderEnvForModel } from './providerEnvScope.js'
+import { getProviderRuntimeEnvironment } from '../../services/api/providerRuntimeContext.js'
 
 export const MODEL_CONTEXT_WINDOWS_ENV_KEY = 'CLAUDE_CODE_MODEL_CONTEXT_WINDOWS'
 export const AUTO_COMPACT_WINDOW_ENV_KEY = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
@@ -43,6 +44,7 @@ const DIRECT_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   'kimi-k2-turbo-preview': 262_144,
   'kimi-k2-thinking': 262_144,
   'kimi-k2-thinking-turbo': 262_144,
+  'minimax-m3.1-flash': 1_000_000,
   'minimax-m3': 1_000_000,
   'minimax-m2.7': 204_800,
   'minimax-m2.7-highspeed': 204_800,
@@ -103,7 +105,7 @@ function normalizeModelLimit(value: unknown, min: number, max: number): number |
   return value
 }
 
-function normalizeConfiguredModelLimits(
+export function normalizeConfiguredModelLimits(
   parsed: unknown,
   min: number,
   max: number,
@@ -122,11 +124,11 @@ function normalizeConfiguredModelLimits(
   return limits
 }
 
-function normalizeConfiguredContextWindows(parsed: unknown): Record<string, number> {
+export function normalizeConfiguredContextWindows(parsed: unknown): Record<string, number> {
   return normalizeConfiguredModelLimits(parsed, MODEL_CONTEXT_WINDOW_MIN, MODEL_CONTEXT_WINDOW_MAX)
 }
 
-function findConfiguredModelLimit(
+export function findConfiguredModelLimit(
   model: string,
   configured: Record<string, number>,
 ): number | undefined {
@@ -167,7 +169,12 @@ export function getModelContextWindowFromEnvValue(
 }
 
 function parseConfiguredContextWindows(model: string): Record<string, number> {
-  const raw = readProviderEnvForModel(model, MODEL_CONTEXT_WINDOWS_ENV_KEY)
+  // The running provider's own environment wins: an agent pointed at another
+  // provider must read that provider's windows. Without one, fall back to the
+  // route the model maps to, so a gateway serving many models still gets each
+  // model's own window.
+  const raw = getProviderRuntimeEnvironment()[MODEL_CONTEXT_WINDOWS_ENV_KEY]
+    ?? readProviderEnvForModel(model, MODEL_CONTEXT_WINDOWS_ENV_KEY)
   if (!raw?.trim()) {
     return {}
   }

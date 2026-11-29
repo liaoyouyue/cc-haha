@@ -32,6 +32,8 @@ import { handleDoctorApi } from './api/doctor.js'
 import { handleH5AccessApi } from './api/h5-access.js'
 import { handleActivityStatsApi } from './api/activityStats.js'
 import { handleUsageSummaryApi } from './api/usage-summary.js'
+import { handleTaskInboxApi } from './api/taskInbox.js'
+import { handleGatewayActivityApi } from './api/gatewayActivity.js'
 import { handleOpenTargetsApi } from './api/open-targets.js'
 import { handleMemoryApi } from './api/memory.js'
 import { handleDesktopUiApi } from './api/desktop-ui.js'
@@ -235,6 +237,11 @@ async function routeApiRequest(req: Request, url: URL): Promise<Response> {
 
     case 'usage-summary':
       return handleUsageSummaryApi(req, url, segments)
+    case 'task-inbox':
+      return handleTaskInboxApi(req, url)
+
+    case 'gateway-activity':
+      return handleGatewayActivityApi(req, url)
 
     case 'open-targets':
       return handleOpenTargetsApi(req, url, segments)

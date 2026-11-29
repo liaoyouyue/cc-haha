@@ -1,4 +1,5 @@
 import { useState } from 'react'
+import { useTranslation } from '../../i18n'
 import { ChevronRight } from 'lucide-react'
 import { Badge } from '@/components/ui/Badge'
 import {
@@ -22,6 +23,28 @@ type ContextCategory = {
 export type ContextUsageSessionStats = {
   cacheHitRate: number | null
   tokensPerSecond: number | null
+  inputTokens: number
+  outputTokens: number
+  cacheReadTokens: number
+  cacheWriteTokens: number
+  /**
+   * The thinking share of outputTokens, `null` when the engine reports no
+   * reasoning split — the row hides rather than showing a fake 0.
+   */
+  reasoningTokens: number | null
+  /**
+   * Live output rate for the current turn, in tokens per second. `null` when
+   * there is no honest reading (no turn running, too little history, a stall).
+   */
+  liveRate: number | null
+  /**
+   * Measured generation rate of the last completed turn: its output tokens
+   * over the time the model spent emitting them. `null` when the turn reported
+   * no timed stream.
+   */
+  measuredRate: number | null
+  /** Time to the first token of the last turn, in milliseconds. */
+  ttftMs: number | null
   /** Pre-formatted by the server (unknown-model sessions included), displayed verbatim. */
   costDisplay: string
 }
@@ -40,6 +63,7 @@ export type ContextUsageDetailsProps = {
   updatedAtLabel?: string
   /** "Compacts automatically at about …", when the session reports its threshold. */
   autoCompactLabel?: string
+  autoCompactThreshold?: number | null
   estimate?: boolean
   status: ContextUsageDetailsStatus
   labels: {
@@ -56,6 +80,14 @@ export type ContextUsageDetailsProps = {
     sessionSpeed: string
     sessionCost: string
     sessionSpeedUnit: string
+    sessionInput: string
+    sessionOutput: string
+    sessionCacheRead: string
+    sessionCacheWrite: string
+    sessionReasoning: string
+    liveSpeed: string
+    sessionTokens: string
+    ttft: string
   }
 }
 
@@ -100,6 +132,13 @@ function UsageMeter({
   )
 }
 
+/** Time to first token: `0.42s` — sub-second precision is the interesting range. */
+function formatTtft(ms: number): string {
+  if (!Number.isFinite(ms) || ms < 0) return '--'
+  if (ms < 1000) return `${Math.round(ms)}ms`
+  return `${(ms / 1000).toFixed(2)}s`
+}
+
 /**
  * The three numbers a user watches while a session runs: how fast it is generating, how much of
  * the prompt is being served from cache, and what the session has cost so far.
@@ -114,16 +153,37 @@ function SessionStatGrid({
   density: 'compact' | 'comfortable'
 }) {
   const labelClass = 'truncate text-xs text-[var(--color-text-tertiary)]'
+  const tokenRows: Array<[string, number]> = [
+    [labels.sessionInput, stats.inputTokens],
+    [labels.sessionOutput, stats.outputTokens],
+    [labels.sessionCacheRead, stats.cacheReadTokens],
+    [labels.sessionCacheWrite, stats.cacheWriteTokens],
+    // Hidden, not zeroed, when the engine reports no reasoning split.
+    ...(stats.reasoningTokens !== null
+      ? ([[labels.sessionReasoning, stats.reasoningTokens]] as Array<[string, number]>)
+      : []),
+  ]
   const valueClass = density === 'compact'
     ? 'mt-0.5 font-mono text-[13px] tabular-nums text-[var(--color-text-primary)]'
     : 'mt-0.5 font-mono text-sm tabular-nums text-[var(--color-text-primary)]'
 
   return (
-    <div className="mt-3 grid grid-cols-3 gap-3 border-t border-[var(--color-border)] pt-3">
+    <div className="mt-3 grid grid-cols-4 gap-3 border-t border-[var(--color-border)] pt-3">
+      <div className="min-w-0">
+        <div className={labelClass}>{labels.liveSpeed}</div>
+        <div className={valueClass} data-testid="live-speed">
+          {stats.liveRate === null ? '--' : formatTokensPerSecond(stats.liveRate)}
+          {stats.liveRate !== null && (
+            <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">{labels.sessionSpeedUnit}</span>
+          )}
+        </div>
+      </div>
       <div className="min-w-0">
         <div className={labelClass}>{labels.sessionSpeed}</div>
         <div className={valueClass} data-testid="session-speed">
-          {formatTokensPerSecond(stats.tokensPerSecond ?? 0)}
+          {stats.tokensPerSecond === null
+            ? '--'
+            : formatTokensPerSecond(stats.tokensPerSecond)}
           {stats.tokensPerSecond !== null && (
             <span className="ml-1 text-[11px] text-[var(--color-text-tertiary)]">{labels.sessionSpeedUnit}</span>
           )}
@@ -133,12 +193,29 @@ function SessionStatGrid({
         <div className={labelClass}>{labels.sessionCacheHit}</div>
         <div className={valueClass} data-testid="session-cache-hit">
           {stats.cacheHitRate === null ? '--' : formatCacheHitRate(stats.cacheHitRate)}
+              <div className="mt-0.5 text-[10px] text-[var(--color-text-tertiary)]">
+                {formatCompactTokens(stats.cacheReadTokens)}
+              </div>
         </div>
       </div>
       <div className="min-w-0">
         <div className={labelClass}>{labels.sessionCost}</div>
         <div className={`${valueClass} truncate`} data-testid="session-cost" title={stats.costDisplay}>
           {stats.costDisplay}
+        </div>
+      </div>
+      <div role="group" aria-label={labels.sessionTokens} className="col-span-4 grid grid-cols-6 gap-2 border-t border-[var(--color-border)] pt-2">
+        {tokenRows.map(([label, value]) => (
+          <div key={label} className="min-w-0">
+            <div className={labelClass}>{label}</div>
+            <div className={`${valueClass} truncate`}>{formatCompactTokens(value)}</div>
+          </div>
+        ))}
+        <div className="min-w-0">
+          <div className={labelClass}>{labels.ttft}</div>
+          <div className={`${valueClass} truncate`} data-testid="session-ttft">
+            {stats.ttftMs === null ? '--' : formatTtft(stats.ttftMs)}
+          </div>
         </div>
       </div>
     </div>
@@ -198,14 +275,17 @@ function ReadyBody({
   sessionStats,
   updatedAtLabel,
   autoCompactLabel,
+  autoCompactThreshold,
   labels,
 }: {
   variant: 'popover' | 'sheet'
 } & Pick<
   ContextUsageDetailsProps,
-  'remainingLabel' | 'usedTokens' | 'maxTokens' | 'categories' | 'sessionStats' | 'updatedAtLabel' | 'autoCompactLabel' | 'labels'
+  'remainingLabel' | 'usedTokens' | 'maxTokens' | 'categories' | 'sessionStats' | 'updatedAtLabel' | 'autoCompactLabel' | 'autoCompactThreshold' | 'labels'
 >) {
   const density = variant === 'sheet' ? 'comfortable' : 'compact'
+  const t = useTranslation()
+
   const [breakdownOpen, setBreakdownOpen] = useState(false)
 
   return (
@@ -217,8 +297,10 @@ function ReadyBody({
         <div
           className="shrink-0 text-[26px] font-semibold leading-none tabular-nums text-[var(--color-text-primary)]"
           data-testid="context-remaining"
+          title={autoCompactLabel}
         >
           {remainingLabel}
+
         </div>
       </div>
 
@@ -242,6 +324,11 @@ function ReadyBody({
       {autoCompactLabel && (
         <div className="mt-1 text-xs tabular-nums text-[var(--color-text-secondary)]" data-testid="context-auto-compact">
           {autoCompactLabel}
+          {autoCompactThreshold != null ? (
+            <span className="ml-2 font-medium text-[var(--color-brand)]">
+              {t('contextIndicator.untilCompact', { n: formatCompactTokens(autoCompactThreshold - usedTokens) })}
+            </span>
+          ) : null}
         </div>
       )}
 
@@ -266,6 +353,7 @@ function ReadyBody({
                 className={`text-[var(--color-text-tertiary)] transition-transform duration-150 ${breakdownOpen ? 'rotate-90' : ''}`}
               />
               {labels.breakdown}
+
             </span>
             <span className="shrink-0 font-mono text-[11px] tabular-nums text-[var(--color-text-tertiary)]">
               {formatCompactTokens(usedTokens)}
@@ -317,12 +405,23 @@ export function ContextUsageDetails({
       labels={labels}
     />
   ) : (
-    <div className={variant === 'sheet'
-      ? 'mt-4 rounded-[var(--radius-md)] bg-[var(--color-surface-container)] p-4 text-[13px] leading-6 text-[var(--color-text-secondary)]'
-      : 'mt-3 text-[13px] leading-6 text-[var(--color-text-secondary)]'
-    }>
-      {statusMessage}
-    </div>
+    <>
+      {sessionStats && (
+        // Lifetime token/usage numbers come from the usage API, not the context
+        // snapshot: a session whose context read failed can still answer "how
+        // fast, how much, how cached" honestly, so the stat grid renders here
+        // rather than disappearing with the unavailable context body.
+        <div className={variant === 'sheet' ? 'mt-4' : 'mt-3'}>
+          <SessionStatGrid stats={sessionStats} labels={labels} density={variant === 'sheet' ? 'comfortable' : 'compact'} />
+        </div>
+      )}
+      <div className={variant === 'sheet'
+        ? 'mt-4 rounded-[var(--radius-md)] bg-[var(--color-surface-container)] p-4 text-[13px] leading-6 text-[var(--color-text-secondary)]'
+        : 'mt-3 text-[13px] leading-6 text-[var(--color-text-secondary)]'
+      }>
+        {statusMessage}
+      </div>
+    </>
   )
 
   if (variant === 'sheet') {

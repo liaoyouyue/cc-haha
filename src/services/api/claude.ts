@@ -1,3 +1,4 @@
+import { getProviderRuntimeEnvironment } from './providerRuntimeContext.js'
 ﻿import { getConfiguredProviderOutputBudget, getOutputBudgetHeaders, markOutputBudgetSource } from './outputBudget.js'
 import { OpenAICodexTurnState } from '../openaiAuth/turnState.js';
 import { getOutputBudgetSource, isLocalProtocolProxy } from './outputBudget.js'
@@ -216,6 +217,7 @@ import {
   isToolSearchEnabled,
 } from "src/utils/toolSearch.js";
 import { API_MAX_MEDIA_PER_REQUEST } from "../../constants/apiLimits.js";
+import { prepareRequestImages } from "./requestImages.js";
 import { ADVISOR_BETA_HEADER } from "../../constants/betas.js";
 import {
   formatDeferredToolLine,
@@ -516,7 +518,11 @@ export function configureEffortParams(
   if (
     !modelSupportsEffort(model) ||
     'effort' in effortOutputConfig ||
-    (suppressExperimentalEffort && !hasExplicitOpenAIEffort)
+    // A relay that rejects experimental betas still accepts output_config.effort
+    // on the Anthropic envelope — only the beta header is withheld (see below).
+    // An effort the user explicitly picked must survive that, so this guard only
+    // drops the synthetic default that the branch below would otherwise write.
+    (suppressExperimentalEffort && effortValue === undefined && !hasExplicitOpenAIEffort)
   ) {
     return
   }
@@ -1509,6 +1515,10 @@ async function* queryModel(
     protectedInputImages: imageInput.images,
   })
 
+  // Replace image bytes that cannot be an image: a block that is not an image
+  // survives the normalizer above and would fail every later turn.
+  messagesForAPI = await prepareRequestImages(messagesForAPI);
+
   // A model that recently refused images and then accepted the same request
   // without them gets placeholders up front instead of failing first.
   if (isTextOnlyImageModel(options.model)) {
@@ -1654,8 +1664,31 @@ async function* queryModel(
     }
   }
 
+  // Build auto-effort signal for 'auto' setting.
+  // Last user message text + agentic flag are the only two signals we use.
+  let autoSignal: import('../../utils/effort.js').AutoEffortSignal | undefined
+  if (options.effortValue === 'auto') {
+    const lastUserText = messages
+      .slice()
+      .reverse()
+      .find(m => m.role === 'user' && typeof m.content === 'string')
+      ?.content ?? ''
+    const isAgentic =
+      options.querySource.startsWith('repl_main_thread') ||
+      options.querySource.startsWith('agent:') ||
+      options.querySource === 'sdk' ||
+      options.querySource === 'hook_agent' ||
+      options.querySource === 'verification_agent'
+    autoSignal = isAgentic
+      ? { type: 'agent-task' }
+      : lastUserText.length < 200
+      ? { type: 'simple-task' }
+      : { type: 'user-text', text: lastUserText }
+  }
+
   const effort = resolveAppliedEffort(options.model, options.effortValue, {
     effortValueOverridesEnv: options.effortValueOverridesEnv,
+    autoSignal,
   });
 
   if (feature("PROMPT_CACHE_BREAK_DETECTION")) {

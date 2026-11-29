@@ -24,7 +24,7 @@ const stats = {
   streaks: { currentStreak: 2, longestStreak: 3, currentStreakStart: null, longestStreakStart: null, longestStreakEnd: null },
   dailyActivity: [], dailyModelTokens: [], longestSession: null, modelUsage: {}, toolUsage: {}, skillUsage: {},
   firstSessionDate: null, lastSessionDate: null, peakActivityDay: null, peakActivityHour: null, totalSpeculationTimeSavedMs: 0,
-} as ActivityStatsResponse
+} as unknown as ActivityStatsResponse
 
 const models: RankedModel[] = [
   { id: 'a', label: 'Alpha', series: 1, total: 900, fresh: 100, cached: 800, costUSD: 1, unpriced: false },
@@ -119,7 +119,7 @@ describe('ShareImageDialog', () => {
     await settle()
     expect(lastRenderOptions()).toMatchObject({ size: 'wide', showLink: false, showCost: true })
 
-    fireEvent.change(screen.getByLabelText('Image theme'), { target: { value: 'dark' } })
+    fireEvent.change(screen.getByLabelText('Image theme'), { target: { value: 'celadon' } })
     await settle()
     expect(renderShareImageMock.mock.calls.length).toBeGreaterThan(initialCalls + 2)
     // The image is drawn in the chosen palette, whatever theme the app shows.
@@ -128,15 +128,15 @@ describe('ShareImageDialog', () => {
     expect(themeUsed.series).toHaveLength(5)
   })
 
-  it('offers both canonical themes, led by "follow the current one"', async () => {
+  it('offers every theme, led by "follow the current one"', async () => {
     renderDialog()
     await settle()
 
     const select = screen.getByLabelText('Image theme') as HTMLSelectElement
     expect(Array.from(select.options).map((option) => option.value)).toEqual([
-      'current', 'white', 'dark',
+      'current', 'white', 'paper', 'warm-classic', 'celadon', 'dark', 'ink-blue', 'neutral-dark',
     ])
-    expect(screen.getByRole('option', { name: 'Dark' })).toHaveValue('dark')
+    expect(screen.getByRole('option', { name: 'Neutral Dark' })).toHaveValue('neutral-dark')
     expect(select.value).toBe('current')
   })
 

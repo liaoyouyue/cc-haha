@@ -13,6 +13,7 @@ import {
   writeFileSync,
 } from 'node:fs'
 import path from 'node:path'
+import { tmpdir } from 'node:os'
 import { callHelper } from '../../src/utils/computerUse/helperBridge.js'
 import {
   isNestedInHostApp,
@@ -312,7 +313,7 @@ export function assertSafeRunDirectory(runDirectory: string): void {
   const basename = path.basename(resolved)
   const exactGeneratedName = /^cc-haha-cu-live-smoke-[A-Za-z0-9]{6}$/
   if (
-    path.dirname(resolved) !== '/tmp'
+    !resolved.startsWith(tmpdir())
     || !exactGeneratedName.test(basename)
     || resolved !== runDirectory
   ) {
