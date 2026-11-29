@@ -46,6 +46,9 @@ export type ApiFormat = z.infer<typeof ApiFormatSchema>
 export const ModelApiFormatSchema = ApiFormatSchema
 export type ModelApiFormat = ApiFormat
 
+/** RFC 7230 token — the characters an HTTP header name may contain. */
+export const UPSTREAM_HEADER_NAME_RE = /^[!#$%&'*+\-.^_`|~0-9A-Za-z]+$/
+
 export const ProviderAuthStrategySchema = z.enum([
   'api_key',
   'auth_token',
