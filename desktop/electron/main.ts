@@ -2,6 +2,7 @@ import { PublicAccessManager, readPublicAccessControlResponse } from './services
 import { createPublicAccessDiagnosticWriter } from './services/publicAccessDiagnostics'
 import { configureP2PSessionPermissions, P2P_PARTITION, p2pEndpointUrl, p2pHostWanted, P2PTerminator } from './services/p2pTerminator'
 import type {
+  DesktopLaunchAtLoginOptions,
   DesktopPublicAccessConfiguration,
   DesktopPublicAccessStatus,
   ServerConnectionTestInput,
@@ -98,6 +99,7 @@ import type { IdlePowerSettings } from '../src/lib/idlePower'
 import { IdlePowerService, readIdlePowerActivity } from './services/idlePower'
 import { createIdlePowerHost, installIdlePowerLifecycle } from './services/idlePowerHost'
 import { installPreventSleepLifecycle, PreventSleepService, readPreventSleepActivity } from './services/preventSleep'
+import { applyLaunchAtLoginSettings, readLaunchAtLoginStatus, relaunchArgsWithoutHidden, shouldStartHiddenAtLogin } from './services/launchAtLogin'
 import { writeWindowSmokeSnapshot } from './services/windowSmoke'
 import { loadAndRevealMainWindow } from './services/windowStartup'
 import {
@@ -166,7 +168,13 @@ let usageMenuBarTrayController: TrayController | null = null
 let isQuitting = false
 let quitCleanupStarted = false
 let quitCleanupFinished = false
+let initialHiddenLaunchConsumed = false
+let mainWindowRevealed = false
 let trayController: TrayController | null = null
+
+function relaunchApp() {
+  app.relaunch({ args: relaunchArgsWithoutHidden(process.argv) })
+}
 let idlePowerRendererGeneration = 0
 let idlePowerService: IdlePowerService | null = null
 let idlePowerInitialization: Promise<IdlePowerService> | null = null
@@ -504,7 +512,7 @@ function getDataMigration() {
     },
     restart() {
       isQuitting = true
-      app.relaunch()
+      relaunchApp()
       app.quit()
     },
     progress(status) {
@@ -1076,6 +1084,20 @@ function registerIpcHandlers() {
     ELECTRON_IPC_CHANNELS.appGetPreferredSystemLanguages,
     () => app.getPreferredSystemLanguages(),
   )
+  registerHandler(
+    ELECTRON_IPC_CHANNELS.appGetLaunchAtLoginStatus,
+    () => readLaunchAtLoginStatus({ app }),
+  )
+  registerHandler(
+    ELECTRON_IPC_CHANNELS.appSetLaunchAtLogin,
+    (event, payload) => {
+      if (currentWindow(event) !== mainWindow || event.senderFrame !== event.sender.mainFrame) {
+        throw new Error('Launch-at-login settings require the main desktop window')
+      }
+      if (isQuitting) throw new Error('Application is quitting')
+      return applyLaunchAtLoginSettings({ app }, payload as DesktopLaunchAtLoginOptions)
+    },
+  )
   registerHandler(ELECTRON_IPC_CHANNELS.runtimeGetServerUrl, async () => {
     const remote = getServerProfileManager().getActiveRemoteConnection()
     if (remote) return remote.serverUrl
@@ -1329,7 +1351,7 @@ function registerIpcHandlers() {
       getUpdaterService().quitAndInstallDownloadedUpdate()
       return
     }
-    app.relaunch()
+    relaunchApp()
     app.quit()
   })
   registerHandler(ELECTRON_IPC_CHANNELS.notificationPermissionState, () => notificationPermissionState(Notification))
@@ -1492,7 +1514,7 @@ function registerIpcHandlers() {
   registerHandler(ELECTRON_IPC_CHANNELS.appModePrepareRestart, () => getServerRuntime().stopAll(true))
   registerHandler(ELECTRON_IPC_CHANNELS.appModeRestart, () => {
     isQuitting = true
-    app.relaunch()
+    relaunchApp()
     app.quit()
   })
   registerHandler(ELECTRON_IPC_CHANNELS.adaptersRestartSidecar, (_event, payload) => getServerRuntime().restartAdaptersSidecars((payload as { target?: 'wechat' } | undefined)?.target))
@@ -1628,10 +1650,25 @@ async function createMainWindow() {
   })
   writeWindowSmokeSnapshot(mainWindow, 'after-create')
 
+  const startHidden = !areStorageWritesFrozen() && !initialHiddenLaunchConsumed && shouldStartHiddenAtLogin({ app })
+  initialHiddenLaunchConsumed = true
+  mainWindowRevealed = false
+  let pendingHiddenReveal = startHidden
+  window.once('show', () => {
+    mainWindowRevealed = true
+    if (!pendingHiddenReveal || window.isDestroyed()) return
+    pendingHiddenReveal = false
+    restoreWindowMaximized(window, restoredState)
+    refreshWindowsDragHitTest(window, process.platform)
+  })
   await loadAndRevealMainWindow({
     load: () => loadRendererEntry(mainWindow!),
-    beforeReveal: () => restoreWindowMaximized(mainWindow!, restoredState),
+    beforeReveal: () => {
+      pendingHiddenReveal = false
+      restoreWindowMaximized(mainWindow!, restoredState)
+    },
     reveal: () => showMainWindow(mainWindow, app),
+    startHidden,
     onLoadFailure: (error) => {
       const detail = sanitizeHostDiagnostic(error instanceof Error ? error.message : String(error))
       console.error(`[desktop] failed to load Electron renderer: ${detail}`)
@@ -1642,7 +1679,9 @@ async function createMainWindow() {
       )
     },
   })
-  refreshWindowsDragHitTest(mainWindow, process.platform)
+  if (!pendingHiddenReveal) {
+    refreshWindowsDragHitTest(mainWindow, process.platform)
+  }
   writeWindowSmokeSnapshot(mainWindow, 'after-final-show')
 }
 
@@ -1666,8 +1705,16 @@ app.whenReady().then(async () => {
     return
   }
   if (validation) process.env.CC_HAHA_MIGRATION_VALIDATION = '1'
-  powerMonitor.on('suspend', () => idlePowerService?.stop())
-  powerMonitor.on('resume', () => { if (!isQuitting) idlePowerService?.start() })
+  powerMonitor.on('suspend', () => {
+    idlePowerService?.stop()
+    publicAccessManager?.systemSuspended()
+  })
+  powerMonitor.on('resume', () => {
+    if (isQuitting) return
+    idlePowerService?.start()
+    publicAccessManager?.systemResumed()
+    void p2pTerminator?.refresh()
+  })
   powerMonitor.on('lock-screen', () => { if (idlePowerService?.getState().countdown) idlePowerService.cancel('user-activity') })
   installSystemAppearanceWatch()
   screen.on('display-metrics-changed', (_event, _display, changedMetrics) => {
@@ -1773,7 +1820,7 @@ app.on('before-quit', event => {
   const cleanupSteps = {
     preventSleep: () => preventSleepService.dispose(),
     idlePower: () => idlePowerService?.dispose(),
-    window: () => { if (mainWindow) saveWindowState(app, mainWindow) },
+    window: () => { if (mainWindow && mainWindowRevealed) saveWindowState(app, mainWindow) },
     tray: () => { trayController?.dispose() },
     usageMenuBarTray: () => { usageMenuBarTrayController?.dispose() },
     terminal: () => { terminalService?.killAll() },
