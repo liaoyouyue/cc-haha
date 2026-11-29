@@ -108,3 +108,6 @@ graphify-out/
 
 # Computer Use native helper build output (SwiftPM)
 native/cu-helper/.build/
+
+# autoevo local state (isolated engine)
+.autoevo/

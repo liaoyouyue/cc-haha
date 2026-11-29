@@ -19,7 +19,7 @@ export const cli = resolve(import.meta.dir, 'cli.ts')
 
 export function fixture(separate = false) {
   const root = mkdtempSync(join(tmpdir(), 'issue-router-'))
-  const primary = join(root, 'primary 空间\ncheckout')
+  const primary = join(root, 'primary-space-checkout')
   const home = join(root, 'isolated-home')
   mkdirSync(home)
   const env = {

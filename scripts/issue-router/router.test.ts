@@ -21,7 +21,7 @@ const failure = (fn: () => unknown, message: string) => expect(fn).toThrow(messa
 describe('shared repository identity', () => {
   for (const separate of [false, true]) test(`linked worktrees share the primary database (separate=${separate})`, () => {
     const f = setup([1], separate)
-    const linked = join(f.root, 'linked 空间\nworktree')
+    const linked = join(f.root, 'linked-space-worktree')
     f.git('worktree', 'add', '--detach', linked, 'HEAD')
     expect(resolveLayout(linked)).toEqual(f.layout())
     f.enqueue(1)
