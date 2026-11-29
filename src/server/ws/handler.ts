@@ -3039,11 +3039,13 @@ async function handleSetRuntimeConfig(
     const selectingAntigravity = nextOverride.providerId === ANTIGRAVITY_PROVIDER_ID
     const changingAgent = selectingAntigravity !== (previous === ANTIGRAVITY_PROVIDER_ID)
     const workspaceUnsupported = selectingAntigravity && (!launch || launch.agentProfile === 'lean' || !sessionService.shouldPersistSession())
+    const side = getSideChat(sessionId)
+    const isUnstartedStandaloneSideChat = Boolean(side && !side.started && !side.resumePath)
     const lockedToAnotherAgent = changingAgent && (
       conversationService.hasSession(sessionId) ||
       Boolean(launch?.nativeSessionId) ||
       (launch?.transcriptMessageCount ?? 0) > 0 ||
-      isSideChatId(sessionId)
+      (isSideChatId(sessionId) && !isUnstartedStandaloneSideChat)
     )
     if (workspaceUnsupported || lockedToAnotherAgent) {
       const detail = workspaceUnsupported
@@ -3053,7 +3055,6 @@ async function handleSetRuntimeConfig(
       sendMessage(ws, { type: 'error', message: detail, code: 'ANTIGRAVITY_UNSUPPORTED' })
       return
     }
-    const side = getSideChat(sessionId)
     if (side?.started) {
       const current = runtimeOverrides.get(sessionId)
       const provider = current?.providerId ?? side.launchInfo.runtimeProviderId ?? null
