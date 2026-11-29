@@ -48,6 +48,7 @@ const CONTAINERS: Record<string, Classification> = {
   activeNonAgentTasks: { kind: 'cleared' },
   activeUserTurns: { kind: 'cleared' },
   pendingUserTurns: { kind: 'cleared' },
+  antigravityTitleSyncSeq: { kind: 'cleared' },
   agentStopRequestedSessions: { kind: 'cleared' },
   nonAgentStopRequestedSessions: { kind: 'cleared' },
   authoritativeStoppedTaskIds: { kind: 'cleared' },

@@ -14,6 +14,7 @@ import {
   getAntigravityDiscoveredCommands,
   getAntigravityStatus,
   openAntigravityAcp,
+  parseAntigravitySessionTitle,
   resetAntigravityStatusForTests,
   type AntigravityAcp,
 } from '../services/antigravityAcp.js'
@@ -252,6 +253,9 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
       }
       sessionId = rpc.params.sessionId
       update(sessionId, 'available_commands_update', { availableCommands: initialCommands })
+      if (mode === 'resume-title') {
+        update(sessionId, 'session_info_update', { title: 'Resumed Native Title', updatedAt: new Date().toISOString() })
+      }
       reply(rpc.id, { configOptions: buildConfigOptions(), tier })
       break
     case 'session/set_config_option':
@@ -422,6 +426,25 @@ for await (const line of createInterface({ input: process.stdin, crlfDelay: Infi
         update(sessionId, 'agent_message_chunk', { content: { type: 'text', text: 'Config synced' } })
         update(sessionId, 'usage_update', { used: 3000, size: 200000 })
         reply(rpc.id, { stopReason: 'end_turn', usage: { inputTokens: 80, outputTokens: 20 } })
+        break
+      }
+      if (promptText.includes('[session-title]')) {
+        update(sessionId, 'agent_message_chunk', { content: { type: 'text', text: 'Title sync reply' } })
+        update(sessionId, 'session_info_update', { title: null, updatedAt: new Date().toISOString() })
+        update(sessionId, 'session_info_update', { title: 'Antigravity 顶部标题同步', updatedAt: new Date().toISOString() })
+        update(sessionId, 'session_info_update', { title: 'Antigravity 顶部标题同步', updatedAt: new Date().toISOString() })
+        update(sessionId, 'usage_update', { used: 3000, size: 200000 })
+        reply(rpc.id, { stopReason: 'end_turn', usage: { inputTokens: 80, outputTokens: 20 } })
+        break
+      }
+      if (promptText.includes('[post-turn-title]')) {
+        const delayedTitleSessionId = sessionId
+        update(sessionId, 'agent_message_chunk', { content: { type: 'text', text: 'Fast reply' } })
+        update(sessionId, 'usage_update', { used: 3200, size: 200000 })
+        reply(rpc.id, { stopReason: 'end_turn', usage: { inputTokens: 60, outputTokens: 15 } })
+        setTimeout(() => {
+          update(delayedTitleSessionId, 'session_info_update', { title: 'Post-Turn Generated Title', updatedAt: new Date().toISOString() })
+        }, 60)
         break
       }
       if (promptText.includes('[update-steps]')) {
@@ -6362,6 +6385,7 @@ describe('Antigravity ACP server core & integration', () => {
       server.stop(true)
     }
   }, 25_000)
+<<<<<<< HEAD
 
   test('auto-approves Session Reference MCP tools, normalizes ReadSession/ListSessions, tracks tokens, and supports steer with session references', async () => {
     const emitted: Array<Record<string, unknown>> = []
@@ -6904,6 +6928,8 @@ describe('Antigravity ACP server core & integration', () => {
       await conversationService.stopAllSessionsAndWait(2_000)
     }
   }, 25_000)
+=======
+>>>>>>> c66dc81ee (feat(antigravity): sync session titles from ACP session_info_update)
 })
 
 async function waitUntil(predicate: () => boolean | Promise<boolean>, timeoutMs = 8_000): Promise<void> {
