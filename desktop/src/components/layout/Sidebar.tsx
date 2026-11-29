@@ -18,6 +18,7 @@ import { useDismissable } from '@/hooks/useDismissable'
 import { GlobalSearchModal } from '../search/GlobalSearchModal'
 import { FindInPageModal } from '../search/FindInPageModal'
 import { ProjectEditorModal, type ProjectEditorSubmission } from './ProjectEditorModal'
+import { ServerEnvironmentSwitcher } from './ServerEnvironmentSwitcher'
 import { SidebarSessionCard } from './SidebarSessionCard'
 import { SidebarTaskList } from './SidebarTaskList'
 import { SIDEBAR_PROJECT_SESSION_PREVIEW_LIMIT } from '../../lib/sessionListPagination'
@@ -72,6 +73,8 @@ import {
 import { useSessionListAutoRefresh } from '../../hooks/useSessionListAutoRefresh'
 import { useTeamRunningSessionIds } from '@/hooks/useTeamRunningSessionIds'
 import { runSessionMarkdownAction, type SessionMarkdownActionMode } from '@/lib/sessionMarkdown'
+import { copyTextToClipboard } from '@/lib/clipboard'
+import { useServerConnectionStore } from '../../stores/serverConnectionStore'
 
 const desktopHost = getDesktopHost()
 const isDesktopRuntime = desktopHost.isDesktop
@@ -165,6 +168,7 @@ export function Sidebar({
   const activeTabId = useTabStore((s) => s.activeTabId)
   const tabs = useTabStore((s) => s.tabs)
   const activeSettingsTab = useUIStore((s) => s.activeSettingsTab)
+  const isRemoteMode = useServerConnectionStore((s) => s.activeMode === 'remote')
   const showPhoneConnection = getDesktopHost().isDesktop
   const phoneConnectionActive = showPhoneConnection && activeTabId === SETTINGS_TAB_ID && activeSettingsTab === 'h5Access'
   // Only which sessions are running or waiting, never the session map itself:
@@ -265,9 +269,9 @@ export function Sidebar({
   }, [sidebarOpen])
 
   useEffect(() => {
-    if (!projectContextMenu) return
+    if (!projectContextMenu || isRemoteMode) return
     void ensureOpenTargets()
-  }, [ensureOpenTargets, projectContextMenu])
+  }, [ensureOpenTargets, isRemoteMode, projectContextMenu])
 
   const closeAllSidebarMenus = useCallback(() => {
     setContextMenu(null)
@@ -826,6 +830,16 @@ export function Sidebar({
     })
   }, [addToast, hiddenProjectKeys, persistSidebarProjectPreferences, pinnedProjectKeys, projectOrder, projectOrganization, projectSortBy, t])
 
+  const copyRemoteProjectPath = useCallback(async (project: ProjectGroup) => {
+    setProjectContextMenu(null)
+    if (!project.workDir) return
+    const ok = await copyTextToClipboard(project.workDir)
+    addToast({
+      type: ok ? 'success' : 'error',
+      message: ok ? t('serverConnection.remotePathCopied') : t('common.copyFailed'),
+    })
+  }, [addToast, t])
+
   const openProjectInFileManager = useCallback(async (project: ProjectGroup) => {
     setProjectContextMenu(null)
     try {
@@ -1342,6 +1356,8 @@ export function Sidebar({
             </div>
           </div>
 
+          {isDesktopRuntime && <ServerEnvironmentSwitcher expanded />}
+
           {primaryNav}
 
           <div
@@ -1712,6 +1728,8 @@ export function Sidebar({
               surface="sidebar"
             />
           </Tooltip>
+          {isDesktopRuntime && <ServerEnvironmentSwitcher expanded={false} />}
+
           {primaryNav}
           {/* Kept clamped and removed from AT/tab order while collapsed. */}
           <span className="sidebar-copy sidebar-copy--hidden inline-flex" aria-hidden="true">
@@ -1848,12 +1866,21 @@ export function Sidebar({
             >
               {t(pinned ? 'sidebar.unpinProject' : 'sidebar.pinProject')}
             </SidebarMenuItem>
-            <SidebarMenuItem
-              icon={<FolderOpen size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />}
-              onClick={() => void openProjectInFileManager(project)}
-            >
-              {t(openInFileManagerKey(fileManagerPlatform))}
-            </SidebarMenuItem>
+            {isRemoteMode ? (
+              <SidebarMenuItem
+                icon={<Copy size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                onClick={() => void copyRemoteProjectPath(project)}
+              >
+                {t('serverConnection.copyRemotePath')}
+              </SidebarMenuItem>
+            ) : (
+              <SidebarMenuItem
+                icon={<FolderOpen size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                onClick={() => void openProjectInFileManager(project)}
+              >
+                {t(openInFileManagerKey(fileManagerPlatform))}
+              </SidebarMenuItem>
+            )}
             <SidebarMenuItem
               icon={hidden ? <RotateCcw size={16} strokeWidth={ICON_STROKE} aria-hidden="true" /> : <X size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />}
               onClick={() => toggleHiddenProject(project)}

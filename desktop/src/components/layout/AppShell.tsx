@@ -33,6 +33,7 @@ import { WorkspaceHeaderProvider } from './WorkspaceHeaderContext'
 import { StartupErrorView } from './StartupErrorView'
 import { useTabStore, SETTINGS_TAB_ID } from '../../stores/tabStore'
 import { useChatStore } from '../../stores/chatStore'
+import { useServerConnectionStore } from '../../stores/serverConnectionStore'
 import { useSessionStore } from '../../stores/sessionStore'
 import { useWorkspaceStore } from '../../stores/workspaceStore'
 import { useUsageSummaryStore } from '../../stores/usageSummaryStore'
@@ -57,6 +58,7 @@ export function AppShell() {
   const [startupError, setStartupError] = useState<string | null>(null)
   const [h5StartupError, setH5StartupError] = useState<H5ConnectionRequiredError | null>(null)
   const [bootstrapNonce, setBootstrapNonce] = useState(0)
+  const switchGeneration = useServerConnectionStore((s) => s.switchGeneration)
   const [desktopUiPreferencesRequest, setDesktopUiPreferencesRequest] = useState<
     Promise<DesktopUiPreferencesResponse> | null
   >(null)
@@ -128,7 +130,13 @@ export function AppShell() {
       }
 
       try {
+        if (desktopRuntime) {
+          await useServerConnectionStore.getState().hydrateFromHost()
+        }
         await initializeDesktopServerUrl()
+        if (desktopRuntime) {
+          void useServerConnectionStore.getState().refreshServerStatus()
+        }
         await fetchSettings()
         if (cancelled) return
 
@@ -176,7 +184,14 @@ export function AppShell() {
             setH5StartupError(error)
             setStartupError(null)
           } else {
-            setStartupError(error instanceof Error ? error.message : String(error))
+            const message = error instanceof Error ? error.message : String(error)
+            if (desktopRuntime) {
+              useServerConnectionStore.setState({
+                connectionStatus: 'error',
+                lastError: message,
+              })
+            }
+            setStartupError(message)
             setH5StartupError(null)
           }
           setReady(false)
@@ -189,7 +204,7 @@ export function AppShell() {
     return () => {
       cancelled = true
     }
-  }, [bootstrapNonce, fetchSettings, desktopRuntime])
+  }, [bootstrapNonce, fetchSettings, desktopRuntime, switchGeneration])
 
   // Listen for macOS native menu navigation events (About / Settings)
   useEffect(() => {
