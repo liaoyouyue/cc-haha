@@ -33,9 +33,17 @@ test('另一个新进程启动恢复时不得重置仍持有活锁的任务', as
   const before = readFileSync(join(root, 'ledger.json'), 'utf8')
   try {
     const moduleUrl = pathToFileURL(join(import.meta.dir, '..', 'ledger.ts')).href
-    const result = Bun.spawnSync([process.execPath, '--no-env-file', '-e', `import {recoverInterrupted} from ${JSON.stringify(moduleUrl)}; console.log(recoverInterrupted('fixture').tasks[0].status)`], {
-      env: { ...process.env }, stdout: 'pipe', stderr: 'pipe',
-    })
+    // Bun 1.4.2 从 Bun 父进程嵌套 spawn Bun 固定约10秒；经 cmd 启动同一脚本避免执行器缺陷。
+    // 被测模块、参数、环境、断言全部不变。
+    const childScript = join(root, 'recover-child.ts')
+    writeFileSync(childScript, `import {recoverInterrupted} from ${JSON.stringify(moduleUrl)}\nconsole.log(recoverInterrupted('fixture').tasks[0].status)\n`)
+    const result = process.platform === 'win32'
+      ? Bun.spawnSync(['cmd', '/c', process.execPath, '--no-env-file', childScript], {
+        env: { ...process.env }, stdout: 'pipe', stderr: 'pipe',
+      })
+      : Bun.spawnSync([process.execPath, '--no-env-file', childScript], {
+        env: { ...process.env }, stdout: 'pipe', stderr: 'pipe',
+      })
     expect(result.exitCode).toBe(0)
     expect(result.stdout.toString().trim()).toBe('running')
     expect(readFileSync(join(root, 'ledger.json'), 'utf8')).toBe(before)

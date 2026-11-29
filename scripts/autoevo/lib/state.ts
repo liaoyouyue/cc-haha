@@ -1,7 +1,7 @@
 import { existsSync, readFileSync, mkdirSync, renameSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname, join } from 'node:path'
 import { sha256Text, writeJsonAtomic, readJsonOr, ensureDir } from '../fs.ts'
-import { autoevoDir, ledgerPath, stateRoot } from '../paths.ts'
+import { assertStateWritable, autoevoDir, ledgerPath, stateRoot } from '../paths.ts'
 import type { AutoevoLedger, AutoevoTaskRecord, AutoevoTaskStatus } from '../types.ts'
 
 /** Resolved at call time so tests can point the state at a temp dir. */
@@ -10,6 +10,8 @@ export function stateDir(): string {
 }
 
 export function atomicWrite(p: string, data: string): void {
+  // 所有经 lib/state 的状态写入（ledger/candidates/lessons）统一在此拦截。
+  assertStateWritable()
   mkdirSync(dirname(p), { recursive: true })
   const tmp = p + '.tmp-' + process.pid
   writeFileSync(tmp, data, 'utf8')
@@ -36,8 +38,9 @@ export function loadLedger(root: string): AutoevoLedger {
   return ledger
 }
 
-export function saveLedger(root: string, ledger: AutoevoLedger): void {
-  writeJsonAtomic(ledgerPath(root), ledger)
+export function saveLedger(_logicalRoot: string, ledger: AutoevoLedger): void {
+  assertStateWritable()
+  writeJsonAtomic(ledgerPath(_logicalRoot), ledger)
 }
 
 export function taskFingerprint(title: string, input: unknown): string {

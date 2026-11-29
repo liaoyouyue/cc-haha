@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto'
 import { writeFileSync } from 'node:fs'
 import { appendJsonl, ensureDir } from './fs.ts'
-import { autoevoDir, progressPath, runsPath } from './paths.ts'
+import { assertStateWritable, autoevoDir, progressPath, runsPath } from './paths.ts'
 import { acquireLock } from './lock.ts'
 import { loadLedger, makeTask, markTask, recoverInterrupted, saveLedger, taskFingerprint, upsertTask, findByFingerprint } from './ledger.ts'
 import { recordExperience, searchByTopic, searchExperiences } from './experience.ts'
@@ -32,6 +32,8 @@ function recoverOnce(root: string): void {
 
 export async function runTask(opts: RunTaskOptions): Promise<AutoevoTaskRecord> {
   const root = opts.root
+  // 写入状态前必须通过守卫：root 只是逻辑标识，路径由 AUTOVEVO_STATE_DIR 决定。
+  assertStateWritable()
   ensureDir(autoevoDir(root))
   recoverOnce(root)
   const fingerprint = taskFingerprint(opts.title, opts.input)
@@ -120,6 +122,7 @@ export async function runTask(opts: RunTaskOptions): Promise<AutoevoTaskRecord> 
 }
 
 export function logRun(root: string, run: unknown): void {
+  assertStateWritable()
   appendJsonl(runsPath(root), run)
 }
 

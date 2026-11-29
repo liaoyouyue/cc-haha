@@ -5,7 +5,7 @@ import { isAbsolute, join, resolve } from 'node:path'
 import { runTask, logRun } from './engine.ts'
 import { loadLedger } from './ledger.ts'
 import { acquireLock } from './lock.ts'
-import { stateRoot } from './paths.ts'
+import { assertStateWritable, stateRoot } from './paths.ts'
 import { sha256File, sha256Text, writeJsonAtomic } from './fs.ts'
 import { candidatesDir, registerCandidate } from './lib/gate.ts'
 import { triageUpstream, type GitResult } from './upstream-triage.ts'
@@ -134,6 +134,7 @@ export async function runUpstreamWatch(root: string, upstreamRef: string, option
           priorFindings: priorExperiences.map(item => item.summary.slice(0, 400)),
         }
         const persist = (ok: boolean, detail: string) => {
+          assertStateWritable()
           const report = { ok, detail, data }
           const path = join(stateRoot(), 'upstream-reports', reportId + '.json')
           writeJsonAtomic(path, report)

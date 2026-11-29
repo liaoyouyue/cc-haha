@@ -1,6 +1,6 @@
 import { readFileSync } from 'node:fs'
 import { ensureDir, readJsonOr, sha256Text, writeJsonAtomic } from './fs.ts'
-import { autoevoDir, ledgerPath, scopedLockPath } from './paths.ts'
+import { assertStateWritable, autoevoDir, ledgerPath, scopedLockPath } from './paths.ts'
 import { isProcessRunning } from './lock.ts'
 import type { AutoevoLedger, AutoevoTaskRecord, AutoevoTaskStatus } from './types.ts'
 
@@ -17,8 +17,10 @@ export function loadLedger(root: string): AutoevoLedger {
   return ledger
 }
 
-export function saveLedger(root: string, ledger: AutoevoLedger): void {
-  writeJsonAtomic(ledgerPath(root), ledger)
+export function saveLedger(_logicalRoot: string, ledger: AutoevoLedger): void {
+  // root 不参与路径解析；状态根由 AUTOVEVO_STATE_DIR 决定，写入前必须通过守卫。
+  assertStateWritable()
+  writeJsonAtomic(ledgerPath(_logicalRoot), ledger)
 }
 
 export function taskFingerprint(title: string, input: unknown): string {

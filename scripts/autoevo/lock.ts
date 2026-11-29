@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs'
 import { dirname } from 'node:path'
-import { lockPath, scopedLockPath } from './paths.ts'
+import { assertStateWritable, lockPath, scopedLockPath } from './paths.ts'
 
 type LockFile = { workerId: string; pid: number; acquiredAt: string }
 
@@ -17,6 +17,7 @@ export async function acquireLock(
   timeoutMs = 5000,
   scope = 'global',
 ): Promise<() => void> {
+  assertStateWritable()
   const path = scope === 'global' ? lockPath(root) : scopedLockPath(root, scope)
   mkdirSync(dirname(path), { recursive: true })
   const start = Date.now()

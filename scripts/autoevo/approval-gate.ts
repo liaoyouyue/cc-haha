@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { stateDir } from './lib/state.ts'
 import { ensureDir } from './fs.ts'
+import { assertStateWritable } from './paths.ts'
 import { appendFileSync } from 'node:fs'
 
 /**
@@ -81,6 +82,7 @@ export function recordHumanConfirmation(
   if (confirmation.token !== expected) {
     return { ok: false, reason: 'approval_token_mismatch' }
   }
+  assertStateWritable()
   ensureDir(confirmationsDir())
   const line = JSON.stringify(confirmation) + '\n'
   appendFileSync(confirmationsPath(), line, 'utf8')

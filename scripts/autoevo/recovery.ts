@@ -1,6 +1,6 @@
 import { existsSync, readFileSync, renameSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
-import { stateRoot } from './paths.ts'
+import { assertStateWritable, stateRoot } from './paths.ts'
 
 /**
  * Loop detection: the same tool with the same arguments repeated twice in a row
@@ -32,6 +32,7 @@ export function loadLoopGuard(): LoopGuardEntry[] {
 }
 
 export function saveLoopGuard(entries: LoopGuardEntry[]): void {
+  assertStateWritable()
   const p = loopGuardPath()
   const tmp = p + '.tmp-' + process.pid
   writeFileSync(tmp, JSON.stringify(entries, null, 2), 'utf8')

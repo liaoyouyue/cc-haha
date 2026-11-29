@@ -1,10 +1,11 @@
 import { existsSync, readFileSync } from 'node:fs'
 import { appendJsonl } from './fs.ts'
-import { experiencePath } from './paths.ts'
+import { assertStateWritable, experiencePath } from './paths.ts'
 import type { AutoevoExperience } from './types.ts'
 
-export function recordExperience(root: string, exp: AutoevoExperience): void {
-  appendJsonl(experiencePath(root), exp)
+export function recordExperience(_logicalRoot: string, exp: AutoevoExperience): void {
+  assertStateWritable()
+  appendJsonl(experiencePath(_logicalRoot), exp)
 }
 
 export function listExperiences(root: string): AutoevoExperience[] {

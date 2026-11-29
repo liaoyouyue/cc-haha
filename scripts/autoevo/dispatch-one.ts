@@ -3,6 +3,7 @@ import { runTask } from './engine.ts'
 import { issueRouterHealth } from './sources.ts'
 import { recoverInterrupted } from './ledger.ts'
 import { runUpstreamWatch } from './upstream-watch.ts'
+import { runWithProductionWriteAuthorization } from './state-guard.ts'
 
 /**
  * Single-task entry used by the desktop scheduler hook. Unlike dispatch(),
@@ -59,29 +60,33 @@ export async function runAutoevoTaskByName(
   const root = opts.repoRoot || process.env.AUTOVEVO_REPO_ROOT || REPO_ROOT
   const upstreamRef = opts.upstreamRef || process.env.AUTOVEVO_UPSTREAM_REF || 'upstream/main'
   recoverAutoevoOnce(root)
-  if (source === 'upstream') {
-    const rec = await runUpstreamWatch(root, upstreamRef, { day: dayBucket() })
+  // 任务级显式授权：只有合法 autoevo 调度任务的执行窗口持生产写授权，
+  // 作用域经 AsyncLocalStorage 传递，不触碰共享 process.env，并发会话不受影响。
+  return runWithProductionWriteAuthorization(async () => {
+    if (source === 'upstream') {
+      const rec = await runUpstreamWatch(root, upstreamRef, { day: dayBucket() })
+      return { name, status: rec.status, attempts: rec.attempts }
+    }
+    const topic = 'self-check'
+    const rec = await runTask({
+      root,
+      title: name,
+      topic,
+      input: { source, upstreamRef, day: dayBucket() },
+      maxAttempts: 2,
+      checks: [
+        (out: any) => ({
+          ok: out?.ok === true && out?.data != null,
+          reason: 'source did not return ok with data',
+        }),
+      ],
+      run: async ({ priorExperiences }) => {
+        const carried = priorExperiences.map(e => e.summary).filter(Boolean)
+        const res = issueRouterHealth(root)
+        res.data = { ...res.data, priorFindings: carried }
+        return res
+      },
+    })
     return { name, status: rec.status, attempts: rec.attempts }
-  }
-  const topic = 'self-check'
-  const rec = await runTask({
-    root,
-    title: name,
-    topic,
-    input: { source, upstreamRef, day: dayBucket() },
-    maxAttempts: 2,
-    checks: [
-      (out: any) => ({
-        ok: out?.ok === true && out?.data != null,
-        reason: 'source did not return ok with data',
-      }),
-    ],
-    run: async ({ priorExperiences }) => {
-      const carried = priorExperiences.map(e => e.summary).filter(Boolean)
-      const res = issueRouterHealth(root)
-      res.data = { ...res.data, priorFindings: carried }
-      return res
-    },
   })
-  return { name, status: rec.status, attempts: rec.attempts }
 }

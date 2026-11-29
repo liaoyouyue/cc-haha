@@ -2,7 +2,7 @@ import { copyFileSync, existsSync, readFileSync, readdirSync, writeFileSync, mkd
 import { createHash } from 'node:crypto'
 import { dirname, join, resolve, sep } from 'node:path'
 import { stateDir, atomicWrite } from './state.ts'
-import { stateRoot } from '../paths.ts'
+import { assertStateWritable, stateRoot } from '../paths.ts'
 import { ensureDir } from '../fs.ts'
 import { evaluateApproval } from '../approval-gate.ts'
 import { checkDeployTarget } from '../deploy-guard.ts'
@@ -33,6 +33,7 @@ export function registerCandidate(
   cand: Omit<Candidate, 'created_at'>,
   opts: { replace?: boolean } = {},
 ): Candidate {
+  assertStateWritable()
   ensureDir(candidatesDir())
   const p = join(candidatesDir(), `${cand.sha256}.json`)
   if (existsSync(p) && !opts.replace) {

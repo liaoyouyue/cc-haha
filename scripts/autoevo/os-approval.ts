@@ -2,6 +2,7 @@ import { existsSync, readFileSync, writeFileSync, mkdirSync, unlinkSync } from '
 import { join } from 'node:path'
 import { spawnSync } from 'node:child_process'
 import { createHash, randomUUID } from 'node:crypto'
+import { assertStateWritable } from './paths.ts'
 
 /**
  * OS-level approval channel.
@@ -58,6 +59,7 @@ export function mintApprovalRequest(input: {
   title: string
   ttlMs?: number
 }): ApprovalRequestFile {
+  assertStateWritable()
   const dir = REQUESTS_DIR()
   mkdirSync(dir, { recursive: true })
   const now = Date.now()
@@ -98,6 +100,8 @@ export function humanCommandFor(req: ApprovalRequestFile, stateDir: string): str
  *  - consuming marks it used, so a second use is 'already_consumed'.
  */
 export function consumeApproval(req: ApprovalRequestFile): ApprovalDecision {
+  // 消费会写 .used 标记与临时 DPAPI 数据文件，属于状态写入。
+  // 读取/拒绝路径不写盘，因此守卫放在确认将要写入前，避免只读检查被误拦。
   const decisionPath = join(DECISIONS_DIR(), req.request_id + '.decision')
   if (!existsSync(decisionPath)) return { ok: false, reason: 'request_missing' }
   if (Date.now() > Date.parse(req.expires_at)) return { ok: false, reason: 'request_expired' }
@@ -123,6 +127,8 @@ export function consumeApproval(req: ApprovalRequestFile): ApprovalDecision {
   const expectedDigest = digestFor(req)
   if (decision.digest !== expectedDigest) return { ok: false, reason: 'digest_mismatch' }
 
+  // decryptDpapi 会写临时数据文件到状态目录，因此守卫放在它之前。
+  assertStateWritable()
   const plaintext = decryptDpapi(decision.ciphertext)
   if (plaintext === null || plaintext !== req.nonce) return { ok: false, reason: 'digest_mismatch' }
 

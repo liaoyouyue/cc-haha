@@ -65,7 +65,8 @@ await buildNativeAgentDesktop({ repoRoot, binariesDir, targetTriple })
 // 通过第一个 positional 参数选择 'server' 或 'cli' 模式，详见 desktop/sidecars/claude-sidecar.ts。
 await compileExecutable({
   entrypoint: path.join(desktopRoot, 'sidecars/claude-sidecar.ts'),
-  outfileBase: path.join(binariesDir, `claude-sidecar-${targetTriple}`),
+  // SIDECAR_OUTFILE 仅用于隔离验证：当默认产物被运行中的旧进程占用（Windows EPERM）时输出到新路径。
+  outfileBase: process.env.SIDECAR_OUTFILE || path.join(binariesDir, `claude-sidecar-${targetTriple}`),
   productName: 'Claude Code Sidecar',
   bunTarget,
 })
