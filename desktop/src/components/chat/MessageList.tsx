@@ -1638,6 +1638,8 @@ type MessageListProps = {
    * lives behind. Defaults to the card's own ids.
    */
   resolveAgentActivityTarget?: ResolveAgentActivityTarget
+  /** Render non-teammate `user_text` bubbles as Markdown (used for SubAgent task prompts). */
+  renderUserPromptsAsMarkdown?: boolean
 }
 
 const AUTO_SCROLL_BOTTOM_THRESHOLD_PX = 48
@@ -2454,6 +2456,7 @@ export function MessageList({
   decisionsInComposer = false,
   onOpenAgentRun,
   resolveAgentActivityTarget,
+  renderUserPromptsAsMarkdown = false,
 }: MessageListProps = {}) {
   const activeTabId = useTabStore((s) => s.activeTabId)
   const resolvedSessionId = sessionId ?? activeTabId
@@ -4185,6 +4188,7 @@ export function MessageList({
               }
               supersededAskUserQuestionIds={supersededAskUserQuestionIds}
               decisionsInComposer={decisionsInComposer}
+              renderUserPromptsAsMarkdown={renderUserPromptsAsMarkdown}
               navigationHighlighted={
                 item.message.type === 'tool_use' &&
                 navigationToolUseIdFor(item) === item.message.toolUseId
@@ -4490,6 +4494,7 @@ export const MessageBlock = memo(function MessageBlock({
   consecutiveUserAfter = false,
   supersededAskUserQuestionIds,
   decisionsInComposer = false,
+  renderUserPromptsAsMarkdown = false,
   navigationHighlighted = false,
 }: {
   sessionId?: string | null
@@ -4514,6 +4519,7 @@ export const MessageBlock = memo(function MessageBlock({
   consecutiveUserAfter?: boolean
   supersededAskUserQuestionIds?: ReadonlySet<string>
   decisionsInComposer?: boolean
+  renderUserPromptsAsMarkdown?: boolean
   /** A "locate in chat" jump landed on this tool call. */
   navigationHighlighted?: boolean
 }) {
@@ -4557,6 +4563,7 @@ export const MessageBlock = memo(function MessageBlock({
             teammateAccent={teammateVisual?.accent}
             consecutiveBefore={consecutiveUserBefore}
             consecutiveAfter={consecutiveUserAfter}
+            renderMarkdown={renderUserPromptsAsMarkdown}
           />
         </SelectableChatMessage>
       )

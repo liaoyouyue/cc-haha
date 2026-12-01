@@ -33,6 +33,7 @@ import {
 } from './antigravityComputerUseBridge.js'
 import { AntigravityTurnFileTracker } from './antigravityFileSnapshot.js'
 import {
+  antigravityFullTranscriptPath,
   antigravityTranscriptPath,
   parseAntigravityTranscriptUsageSummary,
   readAntigravitySubagentRegistry,
@@ -2208,14 +2209,19 @@ export class AntigravityConversation {
       if (!childId) continue
 
       const registryRecord = registryById.get(childId)
-      const transcriptPath = antigravityTranscriptPath(childId, this.antigravityAppDataDir)
+      const fullTranscriptPath = antigravityFullTranscriptPath(childId, this.antigravityAppDataDir)
+      const compactTranscriptPath = antigravityTranscriptPath(childId, this.antigravityAppDataDir)
       let transcriptStat: { size: number; mtimeMs: number } | null = null
-      if (transcriptPath) {
+      for (const candidatePath of [fullTranscriptPath, compactTranscriptPath]) {
+        if (!candidatePath) continue
         try {
-          const st = statSync(transcriptPath)
-          if (st.isFile()) transcriptStat = { size: st.size, mtimeMs: st.mtimeMs }
+          const st = statSync(candidatePath)
+          if (st.isFile() && (st.size > 0 || candidatePath === compactTranscriptPath)) {
+            transcriptStat = { size: st.size, mtimeMs: st.mtimeMs }
+            break
+          }
         } catch {
-          transcriptStat = null
+          // Try fallback path
         }
       }
 
