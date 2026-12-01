@@ -74,6 +74,7 @@ import { useSessionListAutoRefresh } from '../../hooks/useSessionListAutoRefresh
 import { useTeamRunningSessionIds } from '@/hooks/useTeamRunningSessionIds'
 import { runSessionMarkdownAction, type SessionMarkdownActionMode } from '@/lib/sessionMarkdown'
 import { copyTextToClipboard } from '@/lib/clipboard'
+import { SERVER_CONNECTION_UI_ENABLED } from '@/lib/serverModeState'
 import { useServerConnectionStore } from '../../stores/serverConnectionStore'
 
 const desktopHost = getDesktopHost()
@@ -170,6 +171,7 @@ export function Sidebar({
   const activeSettingsTab = useUIStore((s) => s.activeSettingsTab)
   const isRemoteMode = useServerConnectionStore((s) => s.activeMode === 'remote')
   const showPhoneConnection = getDesktopHost().isDesktop
+  const showServerEnvironmentSwitcher = SERVER_CONNECTION_UI_ENABLED && showPhoneConnection
   const phoneConnectionActive = showPhoneConnection && activeTabId === SETTINGS_TAB_ID && activeSettingsTab === 'h5Access'
   // Only which sessions are running or waiting, never the session map itself:
   // that changes on every streamed token of every session, and re-rendering the
@@ -1356,7 +1358,11 @@ export function Sidebar({
             </div>
           </div>
 
-          {isDesktopRuntime && <ServerEnvironmentSwitcher expanded />}
+          {showServerEnvironmentSwitcher && (
+            <div className="sidebar-band sidebar-band--nav flex-none">
+              <ServerEnvironmentSwitcher expanded activeLayer={expandedLayerActive} />
+            </div>
+          )}
 
           {primaryNav}
 
@@ -1704,17 +1710,83 @@ export function Sidebar({
               })}
             </ScrollArea>
           </div>
-        </>
-      ) : (
-        <div className="flex flex-1 flex-col items-center gap-1.5 px-2 pt-1">
-          <Tooltip
-            placement="bottom-start"
-            appearance="surface"
-            content={(
-              <span className="flex items-center gap-2 whitespace-nowrap font-medium">
-                {t('sidebar.newSession')}
-                <Kbd size="xs">{MOD_KEY}N</Kbd>
-              </span>
+
+          {renderSettingsDock(false, expandedLayerActive, 'sidebar-band sidebar-band--dock')}
+        </div>
+      )}
+
+      {sidebarTransition.renderRail && (
+        <div
+          ref={railLayerRef}
+          data-sidebar-layer="rail"
+          data-sidebar-layer-state={
+            sidebarTransition.railExiting
+              ? 'exiting'
+              : sidebarTransition.railEntering
+                ? 'entering'
+                : 'settled'
+          }
+          aria-hidden={sidebarTransition.railExiting || undefined}
+          className={`sidebar-layer sidebar-layer--rail ${
+            sidebarTransition.railExiting
+              ? 'sidebar-layer--rail-exiting pointer-events-none'
+              : sidebarTransition.railEntering
+                ? 'sidebar-layer--rail-entering'
+                : ''
+          }`}
+        >
+          <div
+            data-testid={railLayerActive ? 'sidebar-title-region' : undefined}
+            data-desktop-drag-region={railLayerActive ? true : undefined}
+            className={`px-2 pb-2 ${isMacDesktop ? 'pt-[52px]' : 'pt-3'}`}
+          >
+            <div className="flex w-full flex-col items-center gap-2">
+              <div
+                data-testid={railLayerActive ? 'sidebar-brand-slot' : undefined}
+                className="flex min-w-0 items-center justify-center"
+              >
+                <BrandSeal size="sm" />
+              </div>
+              <div className="flex shrink-0 flex-col items-center gap-2">
+                <button
+                  type="button"
+                  onClick={toggleSidebar}
+                  data-testid={railLayerActive ? 'sidebar-expand-button' : undefined}
+                  className="sidebar-toggle-button sidebar-toggle-button--collapsed flex h-8 w-8 items-center justify-center rounded-[var(--radius-control)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-surface-sidebar)]"
+                  aria-label={t('sidebar.expand')}
+                  title={t('sidebar.expand')}
+                  tabIndex={railLayerActive ? undefined : -1}
+                >
+                  <SidebarToggleIcon collapsed />
+                </button>
+              </div>
+            </div>
+          </div>
+
+          <div className="flex flex-1 flex-col items-center gap-1.5 px-2 pt-1">
+            <Tooltip
+              placement="bottom-start"
+              appearance="surface"
+              content={(
+                <span className="flex items-center gap-2 whitespace-nowrap font-medium">
+                  {t('sidebar.newSession')}
+                  <Kbd size="xs">{MOD_KEY}N</Kbd>
+                </span>
+              )}
+            >
+              <IconButton
+                icon={<Plus size={16} strokeWidth={ICON_STROKE} aria-hidden="true" />}
+                label={t('sidebar.newSession')}
+                showTooltip={false}
+                onClick={createSessionInCurrentProject}
+                size="lg"
+                tone="default"
+                filled
+                surface="sidebar"
+              />
+            </Tooltip>
+            {showServerEnvironmentSwitcher && (
+              <ServerEnvironmentSwitcher expanded={false} activeLayer={railLayerActive} />
             )}
           >
             <IconButton
