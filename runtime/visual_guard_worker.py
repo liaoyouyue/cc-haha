@@ -67,6 +67,24 @@ _user32 = ctypes.windll.user32
 _gdi32 = ctypes.windll.gdi32
 
 
+def _pin_dpi_awareness():
+    """UIA reports rectangles in physical pixels; a DPI-unaware process sees a
+    scaled, virtualized screen instead, so OCR boxes and control boxes drift
+    apart on any display above 100%. Per-monitor-v2 makes both agree."""
+    try:
+        if _user32.SetProcessDpiAwarenessContext(ctypes.c_void_p(-4)):  # PER_MONITOR_AWARE_V2
+            return
+    except Exception:
+        pass
+    try:
+        ctypes.windll.shcore.SetProcessDpiAwareness(2)
+    except Exception:
+        pass
+
+
+_pin_dpi_awareness()
+
+
 class BITMAPINFOHEADER(ctypes.Structure):
     _fields_ = [
         ("biSize", ctypes.c_uint32), ("biWidth", ctypes.c_int32), ("biHeight", ctypes.c_int32),
@@ -346,9 +364,48 @@ CLICKABLE_ROLES = {
 # something you click, so ranking prefers the rest.
 ACTION_ROLES = CLICKABLE_ROLES - {"TextControl"}
 
+# What gesture an element accepts, so a caller knows "fill this" from "toggle
+# that" without guessing from the control type. Everything else actionable
+# defaults to a plain click.
+ROLE_ACTIONS = {
+    "EditControl": "fill", "CheckBoxControl": "toggle", "RadioButtonControl": "select",
+    "ComboBoxControl": "select", "SliderControl": "slide", "ScrollBarControl": "scroll",
+    "DocumentControl": "scroll",
+}
+_TOGGLE_NAME = {0: "off", 1: "on", 2: "mixed"}
+_EXPAND_NAME = {0: "collapsed", 1: "expanded", 2: "partial", 3: "leaf"}
+_SELECT_ROLES = {"RadioButtonControl", "ListItemControl", "TabItemControl", "TreeItemControl"}
+_EXPAND_ROLES = {"TreeItemControl", "MenuItemControl", "ComboBoxControl"}
+_SCROLL_ROLES = {"DocumentControl", "ListControl", "PaneControl", "TreeControl", "DataGridControl"}
 
-def control_state(control):
-    """读 UIA 的 enabled / offscreen / value，失败时安全回退，不打断整棵树遍历。"""
+
+def action_for(role):
+    """The gesture this role accepts, or None for a plain label."""
+    if role in ROLE_ACTIONS:
+        return ROLE_ACTIONS[role]
+    if role in ACTION_ROLES:
+        return "click"
+    return None
+
+
+def read_pattern(control, name):
+    """Read one UIA pattern: the control's own GetXxxPattern when it has one,
+    otherwise the generic GetPattern by PatternId. None when unsupported."""
+    try:
+        getter = getattr(control, "Get" + name, None)
+        if getter is not None:
+            return getter()
+        if uiautomation is not None:
+            return control.GetPattern(getattr(uiautomation.PatternId, name))
+    except Exception:
+        return None
+    return None
+
+
+def control_state(control, role=None):
+    """读 UIA 的 enabled / offscreen / value，外加调用方真正需要知道的状态：
+    focused、password、快捷键、勾选/选中、展开折叠、滑块值域、滚动位置。
+    每一项独立失败回退，不打断整棵树遍历。"""
     state = {}
     try:
         state["enabled"] = bool(control.IsEnabled)
@@ -358,6 +415,22 @@ def control_state(control):
         state["offscreen"] = bool(control.IsOffscreen)
     except Exception:
         state["offscreen"] = False
+    try:
+        if control.HasKeyboardFocus:
+            state["focused"] = True
+    except Exception:
+        pass
+    try:
+        if control.IsPassword:
+            state["password"] = True
+    except Exception:
+        pass
+    try:
+        shortcut = (control.AcceleratorKey or "").strip()
+        if shortcut:
+            state["shortcut"] = shortcut
+    except Exception:
+        pass
     try:
         pattern = control.GetValuePattern()
     except Exception:
@@ -369,20 +442,68 @@ def control_state(control):
             value = ""
         if value:
             state["value"] = value[:200]
+    if role == "CheckBoxControl":
+        pattern = read_pattern(control, "TogglePattern")
+        if pattern is not None:
+            try:
+                state["toggle"] = _TOGGLE_NAME.get(int(pattern.ToggleState), "mixed")
+            except Exception:
+                pass
+    if role in _SELECT_ROLES:
+        pattern = read_pattern(control, "SelectionItemPattern")
+        if pattern is not None:
+            try:
+                if pattern.IsSelected:
+                    state["selected"] = True
+            except Exception:
+                pass
+    if role in _EXPAND_ROLES:
+        pattern = read_pattern(control, "ExpandCollapsePattern")
+        if pattern is not None:
+            try:
+                state["expanded"] = _EXPAND_NAME.get(int(pattern.ExpandCollapseState), "?")
+            except Exception:
+                pass
+    if role in _SCROLL_ROLES:
+        pattern = read_pattern(control, "ScrollPattern")
+        if pattern is not None:
+            scroll = {}
+            try:
+                scroll["v"] = bool(pattern.VerticallyScrollable)
+                scroll["h"] = bool(pattern.HorizontallyScrollable)
+            except Exception:
+                scroll = {}
+            if scroll.get("v") or scroll.get("h"):
+                try:
+                    percent = float(pattern.VerticalScrollPercent)
+                    if scroll.get("v") and percent >= 0:
+                        scroll["v_pct"] = round(percent)
+                except Exception:
+                    pass
+                try:
+                    percent = float(pattern.HorizontalScrollPercent)
+                    if scroll.get("h") and percent >= 0:
+                        scroll["h_pct"] = round(percent)
+                except Exception:
+                    pass
+                state["scroll"] = scroll
+    if role == "SliderControl":
+        pattern = read_pattern(control, "RangeValuePattern")
+        if pattern is not None:
+            try:
+                state["range"] = [pattern.Minimum, pattern.Maximum]
+                state["value"] = f"{pattern.Value:g}"
+            except Exception:
+                pass
     return state
 
 
-def read_controls(hwnd, budget=400):
-    """The window's control tree: role, accessible name, screen rectangle, plus
-    enabled / offscreen / value so a caller can tell a disabled button from an
-    active one without guessing from pixels.
+class ReadTimeout(RuntimeError):
+    """The window's UI thread did not answer within the deadline."""
 
-    This is the authoritative read when an app exposes one — it names controls
-    that carry no visible text and says which of them can be acted on. Some
-    apps expose nothing, which is why the OCR pass still runs.
-    """
-    if uiautomation is None:
-        return []
+
+def _walk_nodes(root, budget):
+    """收集 UIA 根节点下的控件行。调用方负责把 UIA 调用放在已初始化的线程里。"""
     rows = []
     seen = set()
 
@@ -403,7 +524,8 @@ def read_controls(hwnd, budget=400):
                 seen.add(key)
                 width, height = rect.right - rect.left, rect.bottom - rect.top
                 if name or role in CLICKABLE_ROLES:
-                    rows.append({
+                    action = action_for(role)
+                    row = {
                         "role": role,
                         "name": name,
                         "clickable": role in CLICKABLE_ROLES,
@@ -411,16 +533,100 @@ def read_controls(hwnd, budget=400):
                         "center": [int((rect.left + rect.right) / 2), int((rect.top + rect.bottom) / 2)],
                         "source": "uia",
                         "depth": depth,
-                        **control_state(child),
-                    })
+                        **control_state(child, role),
+                    }
+                    if action:
+                        row["action"] = action
+                    rows.append(row)
             walk(child, depth + 1)
 
-    try:
-        walk(uiautomation.ControlFromHandle(hwnd), 1)
-    except Exception:
-        return []
+    walk(root, 1)
     rows.sort(key=lambda item: (item["box"][1], item["box"][0]))
     return rows
+
+
+def _answer_in_thread(job, timeout):
+    """UIA 调用放独立线程：界面线程卡死时主流程能按截止时间返回，而不是一起
+    挂住。卡住的线程没法从外部取消，只能弃掉（daemon，不挡进程退出）。
+
+    UIAutomationInitializerInThread 给新线程做 COM/UIA 初始化；win32 调用在
+    任何线程都安全。ponytail: 每次读取起一个线程，量级是毫秒级，够用。
+    """
+    box = {}
+
+    def run():
+        try:
+            with uiautomation.UIAutomationInitializerInThread():
+                box["value"] = job()
+        except Exception as error:
+            box["error"] = error
+
+    thread = threading.Thread(target=run, daemon=True)
+    thread.start()
+    thread.join(timeout)
+    if thread.is_alive():
+        raise ReadTimeout("窗口界面线程无响应，控件树读取超时")
+    if "error" in box:
+        return None
+    return box.get("value")
+
+
+def read_controls(hwnd, budget=400, timeout=5.0):
+    """The window's control tree: role, accessible name, screen rectangle, plus
+    enabled / offscreen / value / focused / action so a caller can tell a
+    disabled button from an active one, and a fill target from a click target,
+    without guessing from pixels.
+
+    This is the authoritative read when an app exposes one — it names controls
+    that carry no visible text and says which of them can be acted on. Some
+    apps expose nothing, which is why the OCR pass still runs. A hung window
+    raises ReadTimeout instead of blocking the whole read.
+    """
+    if uiautomation is None:
+        return []
+    rows = _answer_in_thread(
+        lambda: _walk_nodes(uiautomation.ControlFromHandle(hwnd), budget), timeout)
+    return rows or []
+
+
+def read_dom(hwnd, budget=400, timeout=6.0):
+    """浏览器 DOM 模式：只读网页内容（最大的 Document 子树），返回控件行和
+    网页在窗口内的区域。页面没暴露 Document 时返回 None，调用方退回整窗读取。
+    和 read_controls 一样，卡死的界面线程按超时放弃。"""
+    if uiautomation is None:
+        return None
+
+    def job():
+        root = uiautomation.ControlFromHandle(hwnd)
+        best, best_area = None, 0
+        stack = [(root, 0)]
+        while stack:
+            node, depth = stack.pop()
+            if depth > 25:
+                continue
+            try:
+                if node.ControlTypeName == "DocumentControl":
+                    rect = node.BoundingRectangle
+                    area = (rect.right - rect.left) * (rect.bottom - rect.top)
+                    if area > best_area:
+                        best, best_area = node, area
+            except Exception:
+                pass
+            try:
+                stack.extend((child, depth + 1) for child in node.GetChildren())
+            except Exception:
+                pass
+        if best is None:
+            return None
+        left, top, _, _ = win32gui.GetWindowRect(hwnd)
+        rect = best.BoundingRectangle
+        return {
+            "rows": _walk_nodes(best, budget),
+            "region": [int(rect.left - left), int(rect.top - top),
+                       int(rect.right - rect.left), int(rect.bottom - rect.top)],
+        }
+
+    return _answer_in_thread(job, timeout)
 
 
 def join_words(words):
@@ -586,11 +792,11 @@ def annotate(image, items):
     for item in items:
         left, top, width, height = item["box"]
         draw.rectangle([left, top, left + width, top + height], outline=(220, 38, 38), width=2)
-        draw.text((left + 3, max(0, top + 2)), str(item["index"]), fill=(220, 38, 38))
+        draw.text((left + 3, max(0, top + 2)), str(item.get("id", "?")), fill=(220, 38, 38))
     return marked
 
 
-def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False):
+def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False):
     """Read the window as positioned text, in screen coordinates.
 
     Two independent reads, returned side by side rather than merged: the
@@ -598,12 +804,39 @@ def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False):
     the tree cannot expose. Neither is a superset of the other, and a fuzzy
     merge would only invent disagreements.
 
-    mark=True also renders the window with every item numbered, so a caller
-    that can look at a picture can name a target instead of doing arithmetic.
+    Every element and line carries an `id`; mark=True draws those same ids on
+    the picture, so "click #12" means one thing in both views.
+
+    dom=True keeps only the page content of a browser (its Document subtree,
+    browser chrome excluded); it falls back to the whole window when no page
+    is exposed. A hung window is reported through tree_timeout instead of
+    stalling the read; OCR still returns.
     """
-    elements = read_controls(hwnd)
+    elements = []
+    tree_timeout = False
+    dom_fallback = False
+    if dom:
+        try:
+            page = read_dom(hwnd)
+        except ReadTimeout:
+            page, tree_timeout = None, True
+        if page:
+            elements = page["rows"]
+            if not region:
+                region = page["region"]
+        else:
+            dom_fallback = True
+    if not dom or dom_fallback:
+        try:
+            elements = read_controls(hwnd)
+        except ReadTimeout:
+            tree_timeout = True
+            elements = []
     image, lines = read_text(hwnd, region, wait_seconds, accurate)
     readable = [item["name"] for item in elements if item["name"]]
+    items = elements + lines
+    for index, item in enumerate(items):
+        item["id"] = index
     result = {
         "window": window_info(hwnd),
         "region": region,
@@ -613,10 +846,16 @@ def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False):
         "lines": lines,
         "text": "\n".join(readable + [item["text"] for item in lines]),
     }
+    scrollables = [item for item in elements if item.get("scroll")]
+    if scrollables:
+        result["scrollables"] = scrollables[:5]
+    if dom:
+        result["dom"] = True
+        if dom_fallback:
+            result["dom_fallback"] = True
+    if tree_timeout:
+        result["tree_timeout"] = True
     if mark:
-        items = elements + lines
-        for index, item in enumerate(items):
-            item["index"] = index
         key = (hwnd, tuple(region) if region else None)
         previous = snapshots.get(key)
         current = {item_key(item) for item in items}
@@ -659,7 +898,7 @@ def action_rank(item, query):
     )
 
 
-def find(hwnd, query, region=None, wait_seconds=0, accurate=False):
+def find(hwnd, query, region=None, wait_seconds=0, accurate=False, dom=False):
     """Locate something on screen and return where to act on it.
 
     Control names are searched first, and when one matches the OCR pass is
@@ -667,17 +906,39 @@ def find(hwnd, query, region=None, wait_seconds=0, accurate=False):
     OCR is the expensive half. Text that no control carries still needs it.
 
     Matches are ranked by actionability, so `best` is the one to click rather
-    than merely the first one found.
+    than merely the first one found. dom=True searches only the page content
+    of a browser, matching eye_see's dom mode.
     """
     query = (query or "").strip()
     if not query:
         raise RuntimeError("请提供要查找的文字")
     needle = query.casefold()
-    controls = read_controls(hwnd)
+    controls = []
+    tree_timeout = False
+    dom_fallback = False
+    if dom:
+        try:
+            page = read_dom(hwnd)
+        except ReadTimeout:
+            page, tree_timeout = None, True
+        if page:
+            controls = page["rows"]
+            if not region:
+                region = page["region"]
+        else:
+            dom_fallback = True
+    if not dom or dom_fallback:
+        try:
+            controls = read_controls(hwnd)
+        except ReadTimeout:
+            tree_timeout = True
+            controls = []
     matched = [item for item in controls if needle in item["name"].casefold()]
     if matched:
         matched.sort(key=lambda item: action_rank(item, query))
-        return {
+        for index, item in enumerate(matched):
+            item["id"] = index
+        result = {
             "query": query,
             "window": window_info(hwnd),
             "elements": matched,
@@ -685,6 +946,13 @@ def find(hwnd, query, region=None, wait_seconds=0, accurate=False):
             "best": matched[0],
             "skipped_ocr": True,
         }
+        if dom:
+            result["dom"] = True
+            if dom_fallback:
+                result["dom_fallback"] = True
+        if tree_timeout:
+            result["tree_timeout"] = True
+        return result
     _, lines = read_text(hwnd, region, wait_seconds, accurate)
     text_hits = [line for line in lines if needle in squash(line["text"])]
     # An OCR hit is pixels, not a control. The same words can be a plain label
@@ -697,7 +965,9 @@ def find(hwnd, query, region=None, wait_seconds=0, accurate=False):
             hit["clickable"] = cover.get("clickable", False)
             hit["covered_by"] = cover.get("name")
     text_hits.sort(key=lambda item: action_rank(item, query))
-    return {
+    for index, item in enumerate(text_hits):
+        item["id"] = index
+    result = {
         "query": query,
         "window": window_info(hwnd),
         "elements": [],
@@ -705,6 +975,84 @@ def find(hwnd, query, region=None, wait_seconds=0, accurate=False):
         "best": text_hits[0] if text_hits else None,
         "skipped_ocr": False,
     }
+    if dom:
+        result["dom"] = True
+        if dom_fallback:
+            result["dom_fallback"] = True
+    if tree_timeout:
+        result["tree_timeout"] = True
+    return result
+
+
+def render_tree(result):
+    """Render a see()/find() result as compact indented text instead of JSON.
+
+    One line per item — id, coordinates, role, label, then only the state
+    flags that are set. Same content as the JSON, a fraction of the tokens,
+    and the ids match the numbers drawn on the marked image."""
+    window = result.get("window") or {}
+    head = f'window "{window.get("title", "")}" hwnd={window.get("hwnd")}'
+    if window.get("rect"):
+        head += f' rect={tuple(window["rect"])}'
+    if result.get("region"):
+        head += f' region={tuple(result["region"])}'
+    rows = [head]
+    items = result.get("items")
+    if items is None:
+        items = list(result.get("elements") or []) + list(result.get("lines") or [])
+    for item in items:
+        center = item.get("center") or [0, 0]
+        # 一行一个元素：换行转义、超长截断，别让一段长文本撑破整棵树
+        label = (item.get("name") or item.get("text") or "")
+        label = label.replace("\r", "").replace("\n", "\\n")
+        if len(label) > 120:
+            label = label[:117] + "..."
+        role = item.get("role") or ("ocr" if item.get("source") == "ocr" else "?")
+        row = f'  #{item.get("id", "?")} ({center[0]},{center[1]}) {role} "{label}"'
+        meta = []
+        if item.get("action"):
+            meta.append(f'action: {item["action"]}')
+        if item.get("focused"):
+            meta.append("focused")
+        if item.get("password"):
+            meta.append("password")
+        if item.get("value"):
+            meta.append(f'value: "{item["value"]}"')
+        if item.get("range"):
+            meta.append(f'range: {item["range"][0]}-{item["range"][1]}')
+        if item.get("toggle"):
+            meta.append(f'toggle: {item["toggle"]}')
+        if item.get("selected"):
+            meta.append("selected")
+        if item.get("expanded"):
+            meta.append(f'expand: {item["expanded"]}')
+        if item.get("shortcut"):
+            meta.append(f'shortcut: {item["shortcut"]}')
+        scroll = item.get("scroll")
+        if scroll:
+            bits = []
+            if scroll.get("v"):
+                bits.append(f'v {scroll.get("v_pct", "?")}%')
+            if scroll.get("h"):
+                bits.append(f'h {scroll.get("h_pct", "?")}%')
+            meta.append("scroll: " + " ".join(bits))
+        if item.get("enabled") is False:
+            meta.append("disabled")
+        if item.get("offscreen"):
+            meta.append("offscreen")
+        if meta:
+            row += "  [" + " | ".join(meta) + "]"
+        rows.append(row)
+    if result.get("best") is not None:
+        best = result["best"]
+        rows.append(f'best: #{best.get("id", "?")} at {tuple(best.get("center") or [])}')
+    if result.get("skipped_ocr"):
+        rows.append("note: 控件树直接命中，未跑 OCR")
+    if result.get("dom_fallback"):
+        rows.append("note: 未找到网页内容，已退回整窗读取")
+    if result.get("tree_timeout"):
+        rows.append("note: 控件树读取超时，仅返回 OCR 文字")
+    return "\n".join(rows)
 
 
 def control_covering(controls, point):
@@ -738,22 +1086,69 @@ def squash(text):
     return text.replace(" ", "").casefold()
 
 
-def wait_for_text(hwnd, region, until_text, timeout_seconds, poll_seconds):
-    """轮询 see()，直到 until_text 出现在窗口文字里（子串匹配，不区分大小写）
-    或达到硬上限。返回 matched / waited_ms / text，不会让调用方无限等待。"""
-    needle = squash(until_text or "")
+def wait_for(hwnd, region=None, until_text=None, timeout_seconds=10, poll_seconds=0.5,
+            until_element=None, element_state="visible", until_window=None):
+    """轮询界面，直到任一条件出现或到达硬上限。三种条件可单用也可组合：
+
+    - until_text：窗口文字里出现该子串（不区分大小写）
+    - until_element：控件树里出现名字含该子串的元素；element_state 可要求
+      visible（默认，在屏上）/ enabled（可操作）/ focused（拿到焦点）
+    - until_window：桌面出现标题含该子串的窗口
+
+    返回 matched / condition / waited_ms；text 条件会附带读到的文字。
+    不会让调用方无限等待。
+    """
+    text_needle = squash(until_text or "")
+    element_needle = squash(until_element or "")
+    window_needle = squash(until_window or "")
+    if not (text_needle or element_needle or window_needle):
+        raise RuntimeError("请至少提供一个等待条件（until_text / until_element / until_window）")
     deadline = time.monotonic() + max(0.0, float(timeout_seconds))
     start = time.monotonic()
+    text = ""
     while True:
-        result = see(hwnd, region, 0, False)
-        text = result.get("text", "")
         waited = int((time.monotonic() - start) * 1000)
-        if needle and needle in squash(text):
-            return {"matched": True, "waited_ms": waited, "text": text}
+        if window_needle:
+            try:
+                titles = [window["title"] for window in list_windows()]
+            except Exception:
+                titles = []
+            if any(window_needle in squash(title) for title in titles):
+                return {"matched": True, "condition": "window", "waited_ms": waited}
+        if element_needle:
+            try:
+                controls = read_controls(hwnd, timeout=3.0)
+            except ReadTimeout:
+                controls = []
+            found = None
+            for item in controls:
+                if element_needle not in squash(item.get("name", "")):
+                    continue
+                if element_state == "enabled" and not item.get("enabled", True):
+                    continue
+                if element_state == "focused" and not item.get("focused", False):
+                    continue
+                if element_state == "visible" and item.get("offscreen", False):
+                    continue
+                found = item
+                break
+            if found is not None:
+                return {"matched": True, "condition": "element", "waited_ms": waited,
+                        "element": found}
+        if text_needle:
+            result = see(hwnd, region, 0, False)
+            text = result.get("text", "")
+            if text_needle in squash(text):
+                return {"matched": True, "condition": "text", "waited_ms": waited, "text": text}
         if time.monotonic() >= deadline:
-            return {"matched": False, "waited_ms": waited, "text": text}
+            return {"matched": False, "condition": None, "waited_ms": waited, "text": text}
         if watch_stop.wait(float(poll_seconds)):
             raise CaptureBlocked("已取消等待。")
+
+
+def wait_for_text(hwnd, region, until_text, timeout_seconds, poll_seconds):
+    """旧接口兼容：只等文字。"""
+    return wait_for(hwnd, region, until_text, timeout_seconds, poll_seconds)
 
 
 def select_region(hwnd):
@@ -823,21 +1218,24 @@ def handle(command):
     if action == "see":
         return see(
             int(args["hwnd"]), args.get("region"), wait,
-            bool(args.get("mark")), bool(args.get("accurate")),
+            bool(args.get("mark")), bool(args.get("accurate")), bool(args.get("dom")),
         )
     if action == "find":
         return find(
             int(args["hwnd"]), args.get("query"), args.get("region"), wait,
-            bool(args.get("accurate")),
+            bool(args.get("accurate")), bool(args.get("dom")),
         )
     if action == "select_region":
         return {"region": select_region(int(args["hwnd"]))}
     if action == "wait":
         timeout = min(60.0, max(0.0, float(args.get("timeout_seconds") or 10)))
         poll = min(5.0, max(0.1, float(args.get("poll_seconds") or 0.5)))
-        return wait_for_text(
-            int(args["hwnd"]), args.get("region"), args.get("until_text") or "",
-            timeout, poll,
+        return wait_for(
+            int(args["hwnd"]), args.get("region"),
+            args.get("until_text") or None, timeout, poll,
+            args.get("until_element") or None,
+            args.get("element_state") or "visible",
+            args.get("until_window") or None,
         )
     if action == "shutdown":
         watch_stop.set()
@@ -931,6 +1329,81 @@ def selftest():
     assert looks_underread([], Image.new("RGB", (200, 100))) is False    # 小图一条没有也正常
     assert looks_underread([("b", "t", 0.9)] * 3, Image.new("RGB", (800, 600))) is False
     print("PASS: looks_underread escalates empty near-empty reads on large images only")
+
+    # 动作语义：填充/切换/选择/滑动/滚动，文本标签没有动作
+    assert action_for("EditControl") == "fill"
+    assert action_for("CheckBoxControl") == "toggle"
+    assert action_for("ComboBoxControl") == "select"
+    assert action_for("SliderControl") == "slide"
+    assert action_for("ButtonControl") == "click"
+    assert action_for("TextControl") is None
+    print("PASS: action_for maps roles to the gesture a caller can use")
+
+    # 富状态：勾选、值域、焦点、快捷键
+    class _Pat:
+        def __init__(self, **kw):
+            self.__dict__.update(kw)
+
+    class _Check:
+        IsEnabled = True
+        IsOffscreen = False
+        HasKeyboardFocus = False
+        IsPassword = False
+        AcceleratorKey = "Ctrl+S"
+        def GetValuePattern(self):
+            return None
+        def GetTogglePattern(self):
+            return _Pat(ToggleState=1)
+
+    state = control_state(_Check(), "CheckBoxControl")
+    assert state["toggle"] == "on" and state["shortcut"] == "Ctrl+S", state
+
+    class _Slider:
+        IsEnabled = True
+        IsOffscreen = False
+        def GetValuePattern(self):
+            return None
+        def GetRangeValuePattern(self):
+            return _Pat(Minimum=0, Maximum=100, Value=42.5)
+
+    state = control_state(_Slider(), "SliderControl")
+    assert state["range"] == [0, 100] and state["value"] == "42.5", state
+    print("PASS: control_state adds toggle, range, focus, shortcut")
+
+    # 紧凑树输出：坐标、角色、动作、状态、best 都在，且省 token
+    sample = {
+        "window": {"title": "记事本", "hwnd": 123, "rect": [0, 0, 800, 600]},
+        "elements": [
+            {"id": 0, "name": "保存", "role": "ButtonControl", "center": [100, 200],
+             "action": "click", "enabled": True, "offscreen": False},
+            {"id": 1, "name": "正文", "role": "EditControl", "center": [400, 300],
+             "action": "fill", "value": "你好", "focused": True,
+             "enabled": True, "offscreen": False},
+        ],
+        "lines": [{"id": 2, "text": "已保存", "center": [10, 20], "source": "ocr"}],
+        "best": {"id": 0, "center": [100, 200]},
+    }
+    out = render_tree(sample)
+    assert "#0 (100,200) ButtonControl" in out, out
+    assert "action: fill" in out and 'value: "你好"' in out and "focused" in out, out
+    assert 'ocr "已保存"' in out, out
+    assert "best: #0" in out, out
+    print("PASS: render_tree emits compact text with ids and state")
+
+    # 等待条件：元素出现即可返回，不用等满超时
+    original_controls = globals()["read_controls"]
+    globals()["read_controls"] = lambda hwnd, **kw: [
+        {"name": "保存成功", "enabled": True, "offscreen": False}]
+    try:
+        result = wait_for(0, None, None, 2, 0.05, "保存成功")
+        assert result["matched"] and result["condition"] == "element", result
+        result = wait_for(0, None, None, 0.3, 0.05, "不存在的按钮")
+        assert not result["matched"], result
+        result = wait_for(0, None, None, 2, 0.05, "保存成功", "enabled")
+        assert result["matched"], result
+    finally:
+        globals()["read_controls"] = original_controls
+    print("PASS: wait_for returns when an element appears and times out cleanly")
     return 0
 
 

@@ -1,8 +1,9 @@
-"""真实之眼 as an MCP tool server.
+"""真实之眼 (Real Eye) — an MCP tool server for reading Windows applications.
 
-Speaks JSON-RPC over stdio and calls the same worker module the CCHH page uses
-(imported from this directory), so both surfaces read windows identically and
-neither owns a second copy of the OCR runtime.
+Speaks JSON-RPC over stdio. The worker beside this file does the reading, so
+any MCP client (Claude Code, Cursor, Cline, ...) gets the same eyes.
+
+Read-only by design: nothing here clicks, types, or activates a window.
 """
 
 import json
@@ -12,7 +13,7 @@ sys.path.insert(0, __file__.rsplit("\\", 1)[0])
 
 try:
     import visual_guard_worker as worker
-except ImportError as error:  # rapidocr / uiautomation not installed for this interpreter
+except ImportError as error:  # 依赖没装到这个解释器上
     worker = None
     IMPORT_ERROR = (
         f"{error}. 真实之眼 需要这个解释器装有依赖："
@@ -58,6 +59,20 @@ TOOLS = [
                         "要更准的文字时置 true，改用 RapidOCR（约 4 秒）"
                     ),
                 },
+                "dom": {
+                    "type": "boolean",
+                    "description": (
+                        "浏览器窗口专用：只读网页内容，过滤地址栏/工具栏等浏览器外壳；"
+                        "不是浏览器或页面没暴露内容时自动退回整窗读取（返回 dom_fallback）"
+                    ),
+                },
+                "format": {
+                    "type": "string", "enum": ["json", "tree"], "default": "json",
+                    "description": (
+                        "tree 输出紧凑文本（每行一个元素：编号、坐标、角色、动作、状态），"
+                        "比 json 省大量 token，编号与 mark 图上的一致；默认 json"
+                    ),
+                },
             },
             "additionalProperties": False,
         },
@@ -70,6 +85,9 @@ TOOLS = [
             "properties": {
                 "query": {"type": "string", "description": "要找的文字"},
                 "target": {"type": "string", "description": "窗口标题的一部分；省略则用前台窗口"},
+                "dom": {"type": "boolean", "description": "只搜网页内容（同 eye_see 的 dom）"},
+                "format": {"type": "string", "enum": ["json", "tree"], "default": "json",
+                           "description": "tree 输出紧凑文本；默认 json"},
             },
             "required": ["query"],
             "additionalProperties": False,
@@ -78,20 +96,26 @@ TOOLS = [
     {
         "name": "eye_wait",
         "description": (
-            "轮询窗口内容，直到 until_text 出现（子串匹配，不区分大小写）或超时。"
-            "用于等界面反应（如按钮变可用、提示弹出）。"
+            "轮询界面直到任一条件出现或超时（子串匹配，不区分大小写）。三种条件可组合："
+            "until_text 等文字出现；until_element 等控件出现（element_state 可要求 "
+            "visible/enabled/focused）；until_window 等桌面出现某窗口。"
             "timeout_seconds 默认 10，上限 60；poll_seconds 默认 0.5，上限 5。"
-            "返回 matched / waited_ms / text。"
+            "返回 matched / condition / waited_ms。"
         ),
         "inputSchema": {
             "type": "object",
             "properties": {
                 "target": {"type": "string", "description": "窗口标题的一部分；省略则用前台窗口"},
                 "until_text": {"type": "string", "description": "要等的文字"},
+                "until_element": {"type": "string", "description": "要等的控件名（子串匹配）"},
+                "element_state": {
+                    "type": "string", "enum": ["visible", "enabled", "focused"], "default": "visible",
+                    "description": "until_element 要求的控件状态",
+                },
+                "until_window": {"type": "string", "description": "要等的窗口标题（子串匹配）"},
                 "timeout_seconds": {"type": "number", "default": 10, "description": "超时秒数"},
                 "poll_seconds": {"type": "number", "default": 0.5, "description": "轮询间隔秒数"},
             },
-            "required": ["until_text"],
             "additionalProperties": False,
         },
     },
@@ -121,35 +145,46 @@ def wrap(label, payload):
     return {"content": [{"type": "text", "text": f"{label}\n{json.dumps(payload, ensure_ascii=False)}"}]}
 
 
+def pack(label, payload, style):
+    """json 或 tree 两种输出；tree 省 token，编号与 mark 图一致。"""
+    if style == "tree":
+        return [{"type": "text", "text": f"{label}\n{worker.render_tree(payload)}"}]
+    return wrap(label, payload)["content"]
+
+
 def call_tool(name, args):
     if worker is None:
         raise RuntimeError(IMPORT_ERROR)
+    style = args.get("format") if args.get("format") in ("json", "tree") else "json"
     if name == "eye_windows":
         return wrap("可见窗口：", worker.list_windows())
     if name == "eye_see":
         sight = worker.see(
             resolve_target(args.get("target")), args.get("region"), 0,
-            bool(args.get("mark")), bool(args.get("accurate")),
+            bool(args.get("mark")), bool(args.get("accurate")), bool(args.get("dom")),
         )
         sight["lines"] = sight["lines"][:MAX_LINES]
         png = sight.pop("image_png_base64", None)
-        content = wrap("窗口内容与坐标：", sight)["content"]
+        content = pack("窗口内容与坐标：", sight, style)
         if png:
             content.append({"type": "image", "data": png, "mimeType": "image/png"})
         return {"content": content}
     if name == "eye_find":
         found = worker.find(
             resolve_target(args.get("target")), args.get("query"), None, 0,
-            bool(args.get("accurate")),
+            bool(args.get("accurate")), bool(args.get("dom")),
         )
-        return wrap("定位结果：", found)
+        return {"content": pack("定位结果：", found, style)}
     if name == "eye_wait":
-        result = worker.wait_for_text(
+        result = worker.wait_for(
             resolve_target(args.get("target")),
             args.get("region"),
-            args.get("until_text") or "",
+            args.get("until_text") or None,
             min(60.0, max(0.0, float(args.get("timeout_seconds") or 10))),
             min(5.0, max(0.1, float(args.get("poll_seconds") or 0.5))),
+            args.get("until_element") or None,
+            args.get("element_state") or "visible",
+            args.get("until_window") or None,
         )
         return wrap("等待结果：", result)
     raise RuntimeError(f"未知工具：{name}")
@@ -161,7 +196,7 @@ def handle(request):
         return {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "real-eye", "version": "1.0.0"},
+            "serverInfo": {"name": "real-eye", "version": "1.1.0"},
         }
     if method == "tools/list":
         return {"tools": TOOLS}
