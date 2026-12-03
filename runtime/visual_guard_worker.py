@@ -191,6 +191,52 @@ def list_windows():
     return sorted(windows, key=lambda item: item["title"].lower())
 
 
+def list_displays():
+    """显示器清单：每块的虚拟桌面矩形、是不是主屏、DPI 缩放。
+    多屏坐标对不上时，先看这里。"""
+    from ctypes import wintypes
+
+    monitors = []
+    proc_type = ctypes.WINFUNCTYPE(
+        ctypes.c_int, wintypes.HMONITOR, wintypes.HDC,
+        ctypes.POINTER(wintypes.RECT), wintypes.LPARAM)
+
+    def collect(hmonitor, _hdc, rect_ptr, _data):
+        rect = rect_ptr.contents
+        dpi = 96
+        try:
+            dx, dy = wintypes.UINT(), wintypes.UINT()
+            # HMONITOR 是指针大小的值；不声明类型直接传 int 会在 64 位上被截断
+            if ctypes.windll.shcore.GetDpiForMonitor(
+                    ctypes.c_void_p(hmonitor), 0, ctypes.byref(dx), ctypes.byref(dy)) == 0:
+                dpi = dx.value or 96
+        except Exception:
+            pass
+        monitors.append({
+            "index": len(monitors),
+            # 主屏的虚拟桌面原点恒为 (0,0)
+            "primary": rect.left == 0 and rect.top == 0,
+            "rect": [rect.left, rect.top, rect.right - rect.left, rect.bottom - rect.top],
+            "dpi": dpi,
+            "scale": round(dpi / 96, 2),
+        })
+        return 1
+
+    _user32.EnumDisplayMonitors(None, None, proc_type(collect), 0)
+    return monitors
+
+
+def desktop_state():
+    """全桌面一眼：光标位置、活动窗口、窗口清单、显示器布局，一次调用给全。"""
+    foreground = win32gui.GetForegroundWindow()
+    return {
+        "cursor": list(win32gui.GetCursorPos()),
+        "active": window_info(foreground) if foreground else None,
+        "windows": list_windows(),
+        "displays": list_displays(),
+    }
+
+
 def root_window(hwnd):
     return win32gui.GetAncestor(hwnd, win32con.GA_ROOT) or hwnd
 
@@ -1380,6 +1426,8 @@ def handle(command):
         return {"ready": True}
     if action == "windows":
         return list_windows()
+    if action == "desktop":
+        return desktop_state()
     if action == "see":
         return see(
             int(args["hwnd"]), args.get("region"), wait,
@@ -1634,6 +1682,15 @@ def selftest():
     second = read_document_cached(5, None, "d1", lambda: (_ for _ in ()).throw(AssertionError("不应重读")))
     assert second["text"] == "正文", second
     print("PASS: TextPattern extraction reads full text and caches by frame digest")
+
+    # 桌面快照：真调 Win32（只读），显示器至少一块、字段齐全
+    displays = list_displays()
+    assert displays and all(len(item["rect"]) == 4 and item["scale"] >= 1 for item in displays), displays
+    assert sum(1 for item in displays if item["primary"]) == 1, displays
+    state = desktop_state()
+    assert set(state) == {"cursor", "active", "windows", "displays"}, state.keys()
+    assert len(state["cursor"]) == 2 and state["displays"], state
+    print("PASS: desktop_state returns cursor, active window, windows and displays")
     return 0
 
 

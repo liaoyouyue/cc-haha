@@ -32,6 +32,14 @@ TOOLS = [
         "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
+        "name": "eye_desktop",
+        "description": (
+            "全桌面一眼：光标位置、活动窗口、窗口清单、显示器布局（每块屏的矩形、"
+            "是否主屏、DPI 缩放），一次调用给全。多屏坐标对不上时先看这里。"
+        ),
+        "inputSchema": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "eye_see",
         "description": (
             "读取一个窗口，返回带屏幕坐标的文字与控件。窗口被遮挡或在后台也能读；"
@@ -169,6 +177,8 @@ def call_tool(name, args):
     style = args.get("format") if args.get("format") in ("json", "tree") else "json"
     if name == "eye_windows":
         return wrap("可见窗口：", worker.list_windows())
+    if name == "eye_desktop":
+        return wrap("桌面状态：", worker.desktop_state())
     if name == "eye_see":
         sight = worker.see(
             resolve_target(args.get("target")), args.get("region"), 0,
@@ -208,7 +218,7 @@ def handle(request):
         return {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "real-eye", "version": "1.3.0"},
+            "serverInfo": {"name": "real-eye", "version": "1.4.0"},
         }
     if method == "tools/list":
         return {"tools": TOOLS}
