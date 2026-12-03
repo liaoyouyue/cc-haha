@@ -27,7 +27,7 @@ export type ShareTheme = {
   t2: string
   t3: string
   ac: string
-  /** `--color-series-1..5`, in order. */
+  /** `--color-series-1..9`, in order. */
   series: string[]
 }
 

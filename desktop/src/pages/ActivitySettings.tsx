@@ -131,7 +131,31 @@ export function ActivitySettings({ browserMode = false }: { browserMode?: boolea
     const fresh = models.reduce((sum, model) => sum + model.fresh, 0)
     const cached = models.reduce((sum, model) => sum + model.cached, 0)
     const dayText = (count: number) => t(count === 1 ? 'settings.activity.count.dayOne' : 'settings.activity.count.dayOther', { count })
+    // The headline total is mostly cache reads; split by kind so the reader sees what was spent.
+    const byKind = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 }
+    for (const usage of Object.values(stats.modelUsage)) {
+      byKind.input += usage.inputTokens ?? 0
+      byKind.output += usage.outputTokens ?? 0
+      byKind.cacheRead += usage.cacheReadInputTokens ?? 0
+      byKind.cacheWrite += usage.cacheCreationInputTokens ?? 0
+    }
     tiles.push(
+      {
+        label: t('settings.activity.inputTokens'),
+        value: formatTokenAmount(byKind.input, locale).text,
+      },
+      {
+        label: t('settings.activity.outputTokens'),
+        value: formatTokenAmount(byKind.output, locale).text,
+      },
+      {
+        label: t('settings.activity.cacheReadTokens'),
+        value: formatTokenAmount(byKind.cacheRead, locale).text,
+      },
+      {
+        label: t('settings.activity.cacheWriteTokens'),
+        value: formatTokenAmount(byKind.cacheWrite, locale).text,
+      },
       {
         label: t('settings.activity.longestTask'),
         value: formatTaskDuration(stats.longestSession?.duration, locale, t),

@@ -315,9 +315,9 @@ describe('ActivitySettings', () => {
     expect(screen.getByText('Excludes 1 unpriced models')).toBeInTheDocument()
   })
 
-  it('folds a sixth model into "Other models" so no color is shared', async () => {
+  it('folds the models past the colored slots into "Other models" so no color is shared', async () => {
     const modelUsage = Object.fromEntries(
-      Array.from({ length: 6 }, (_, index) => [`model-${index}`, { inputTokens: (6 - index) * 1000, outputTokens: 0 }]),
+      Array.from({ length: 10 }, (_, index) => [`model-${index}`, { inputTokens: (10 - index) * 1000, outputTokens: 0 }]),
     )
     getStatsMock.mockResolvedValueOnce({ ...activityResponse, modelUsage })
     render(<ActivitySettings />)
@@ -325,8 +325,8 @@ describe('ActivitySettings', () => {
     await flushActivityLoad()
 
     const rows = within(screen.getByRole('table', { name: 'Usage by model' })).getAllByRole('row')
-    expect(rows).toHaveLength(6)
-    const last = within(rows[5]!).getAllByRole('cell')
+    expect(rows).toHaveLength(10)
+    const last = within(rows[9]!).getAllByRole('cell')
     expect(last[0]).toHaveTextContent('Other models')
     expect(last[2]).toHaveTextContent('3k')
   })

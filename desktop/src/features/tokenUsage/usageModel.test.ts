@@ -108,30 +108,36 @@ describe('rankModels', () => {
     expect(slotOf(after, 'b')).toBe(slotOf(before, 'b'))
   })
 
-  it('does not repaint the four colored models when a smaller fifth one appears', () => {
-    const base = Object.fromEntries(['m1', 'm2', 'm3', 'm4'].map((id, index) => [id, usage(1000 - index * 100)]))
-    const daily = ['m1', 'm2', 'm3', 'm4', 'm5'].map((id, index) => ({ date: `2026-0${index + 1}-01`, tokensByModel: { [id]: 1 } }))
-    const four = rankModels(statsWith({ modelUsage: base, dailyModelTokens: daily }), 'Other')
-    const five = rankModels(statsWith({ modelUsage: { ...base, m5: usage(10) }, dailyModelTokens: daily }), 'Other')
+  it('does not repaint the colored models when a smaller one appears', () => {
+    const ids = Array.from({ length: COLORED_MODEL_SLOTS }, (_, index) => `m${index + 1}`)
+    const base = Object.fromEntries(ids.map((id, index) => [id, usage(1000 - index * 100)]))
+    const daily = ids.map((id, index) => ({ date: `2026-0${index + 1}-01`, tokensByModel: { [id]: 1 } }))
+    const before = rankModels(statsWith({ modelUsage: base, dailyModelTokens: daily }), 'Other')
+    const after = rankModels(statsWith({ modelUsage: { ...base, m9: usage(10) }, dailyModelTokens: daily }), 'Other')
 
-    for (const model of four) expect(five.find((other) => other.id === model.id)!.series).toBe(model.series)
-    expect(five.at(-1)).toMatchObject({ id: OTHER_MODELS_ID, series: SERIES_COUNT, total: 10 })
+    for (const model of before) expect(after.find((other) => other.id === model.id)!.series).toBe(model.series)
+    expect(after.at(-1)).toMatchObject({ id: OTHER_MODELS_ID, series: SERIES_COUNT, total: 10 })
   })
 
-  it('folds everything past the fourth biggest model into one gray "other" row so no hue is shared', () => {
+  it('folds everything past the last colored model into one gray "other" row so no hue is shared', () => {
     const modelUsage = Object.fromEntries(
-      Array.from({ length: 7 }, (_, index) => [`model-${index}`, { ...usage(1000 - index * 100), costUSD: 1 }]),
+      Array.from({ length: COLORED_MODEL_SLOTS + 2 }, (_, index) => [`model-${index}`, { ...usage(1000 - index * 100), costUSD: 1 }]),
     )
-    const ranked = rankModels(statsWith({ modelUsage, unpricedModels: ['model-6'] }), 'Other models')
+    const ranked = rankModels(statsWith({ modelUsage, unpricedModels: ['model-9'] }), 'Other models')
 
     expect(ranked).toHaveLength(COLORED_MODEL_SLOTS + 1)
-    expect(ranked.slice(0, COLORED_MODEL_SLOTS).map((model) => model.id)).toEqual(['model-0', 'model-1', 'model-2', 'model-3'])
-    expect(ranked.map((model) => model.series).sort()).toEqual([1, 2, 3, 4, SERIES_COUNT])
+    expect(ranked.slice(0, COLORED_MODEL_SLOTS).map((model) => model.id)).toEqual(
+      Array.from({ length: COLORED_MODEL_SLOTS }, (_, index) => `model-${index}`),
+    )
+    expect(ranked.map((model) => model.series).sort((a, b) => a - b)).toEqual([
+      ...Array.from({ length: COLORED_MODEL_SLOTS }, (_, index) => index + 1),
+      SERIES_COUNT,
+    ])
     const other = ranked[COLORED_MODEL_SLOTS]!
     expect(other.id).toBe(OTHER_MODELS_ID)
     expect(other.label).toBe('Other models')
-    expect(other.total).toBe(600 + 500 + 400)
-    expect(other.costUSD).toBe(3)
+    expect(other.total).toBe(200 + 100)
+    expect(other.costUSD).toBe(2)
     // One unpriced member makes the folded cost a floor.
     expect(other.unpriced).toBe(true)
   })
@@ -172,8 +178,11 @@ describe('buildDailyModelSeries', () => {
   })
 
   it('keeps the names behind each day\'s "other" tokens, biggest first', () => {
+    const base = Object.fromEntries(
+      Array.from({ length: COLORED_MODEL_SLOTS }, (_, index) => [`m${index + 1}`, usage(900 - index * 10)]),
+    )
     const tail = statsWith({
-      modelUsage: { m1: usage(900), m2: usage(800), m3: usage(700), m4: usage(600), small: usage(5), tiny: usage(3) },
+      modelUsage: { ...base, small: usage(5), tiny: usage(3) },
       dailyModelTokens: [{ date: '2026-10-17', tokensByModel: { m1: 10, tiny: 3, small: 5, idle: 0 } }],
     })
     const models = rankModels(tail, 'Other')

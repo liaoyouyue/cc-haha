@@ -2,12 +2,12 @@ import type { ActivityStatsResponse, DailyActivity } from '../../api/activitySta
 import type { Locale } from '../../i18n'
 import { DATE_LOCALES, addDays, localDateKey } from './heatmapModel'
 
-/** How many colors the themes define for models (`--color-series-1..5`). */
-export const SERIES_COUNT = 5
+/** How many colors the themes define for models (`--color-series-1..9`). */
+export const SERIES_COUNT = 9
 
 /**
- * Models that get a hue of their own: slots 1-4. Slot 5 is the neutral gray every other model shares.
- * Four is what a reader can keep apart in a stack, and what the palette was validated for.
+ * Models that get a hue of their own: slots 1-8. Slot 9 is the neutral gray every other model shares.
+ * Eight is what a reader can keep apart in a stack, and what the palette was validated for.
  */
 export const COLORED_MODEL_SLOTS = SERIES_COUNT - 1
 
@@ -20,6 +20,10 @@ const SERIES_COLORS = [
   'var(--color-series-3)',
   'var(--color-series-4)',
   'var(--color-series-5)',
+  'var(--color-series-6)',
+  'var(--color-series-7)',
+  'var(--color-series-8)',
+  'var(--color-series-9)',
 ] as const
 
 /** The themed color that draws a ranked model's `series` (1-based). */

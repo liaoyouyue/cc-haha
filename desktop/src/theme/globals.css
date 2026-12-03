@@ -822,14 +822,19 @@
   --cc-heat-2: #99CCFF;
   --cc-heat-3: #4DA6FF;
   --cc-heat-4: #0169CC;
-  /* Model series: four hues for the four biggest models, then a neutral gray every other model shares.
-     Validated per theme surface (lightness band, chroma, color-blind and normal-vision separation of
-     neighbours, contrast); the gray is the one slot below 3:1, so the legend and day card name it. */
+  /* Model series: eight hues for the eight biggest models, then a neutral gray every other model
+     shares. Validated per theme surface (lightness band, chroma, color-blind and normal-vision
+     separation of neighbours, contrast); the gray is the one slot below 3:1, so the legend and day
+     card name it. */
   --cc-series-1: #058D85;
   --cc-series-2: #86412C;
   --cc-series-3: #5066A3;
   --cc-series-4: #99732B;
-  --cc-series-5: #A6A6A6;
+  --cc-series-5: #6B4C9A;
+  --cc-series-6: #B03A63;
+  --cc-series-7: #3D8B37;
+  --cc-series-8: #2E86C1;
+  --cc-series-9: #A6A6A6;
 
   /* Crisp neutral black elevation: whisper-light contact hairline + calm ambient depth. */
   --cc-shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px -4px rgba(0, 0, 0, 0.05);
@@ -913,14 +918,18 @@
   --cc-heat-2: #1E446B;
   --cc-heat-3: #286EB5;
   --cc-heat-4: #339CFF;
-  /* Model series: four hues for the four biggest models, then a neutral gray every other model shares.
+  /* Model series: eight hues for the eight biggest models, then a neutral gray every other model shares.
      Validated per theme surface (lightness band, chroma, color-blind and normal-vision separation of
      neighbours, contrast); the gray is the one slot below 3:1, so the legend and day card name it. */
   --cc-series-1: #35A69D;
   --cc-series-2: #AD644E;
   --cc-series-3: #6177B6;
   --cc-series-4: #99732B;
-  --cc-series-5: #ADADAD;
+  --cc-series-5: #8A6BB5;
+  --cc-series-6: #C75C7E;
+  --cc-series-7: #4FA247;
+  --cc-series-8: #3D9BD4;
+  --cc-series-9: #ADADAD;
 
   --cc-shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.24), 0 4px 12px -4px rgba(0, 0, 0, 0.30);
   --cc-shadow-composer: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.26), 0 10px 24px -10px rgba(0, 0, 0, 0.38);
@@ -1175,6 +1184,10 @@
   --color-series-3: var(--cc-series-3);
   --color-series-4: var(--cc-series-4);
   --color-series-5: var(--cc-series-5);
+  --color-series-6: var(--cc-series-6);
+  --color-series-7: var(--cc-series-7);
+  --color-series-8: var(--cc-series-8);
+  --color-series-9: var(--cc-series-9);
   --color-activity-cell-border: rgba(var(--cc-bd2-rgb), 0.42);
   --color-activity-cell-border-hover: rgba(var(--cc-ac-rgb), 0.58);
   --color-activity-cell-border-active: var(--cc-t1);
@@ -2642,17 +2655,17 @@ body.sidebar-resizing * {
   font-synthesis: none;
   /* Safari 15 WebViews (the Tauri build on macOS 12) have no container units and would drop the
      clamp(), leaving the numeral at body size; the plain value is what they get. */
-  font-size: 120px;
-  font-size: clamp(88px, 18cqw, 168px);
-  line-height: 0.82;
-  letter-spacing: -0.06em;
+  font-size: 88px;
+  font-size: clamp(64px, 11cqw, 104px);
+  line-height: 0.9;
+  letter-spacing: -0.05em;
   font-variant-numeric: tabular-nums;
 }
 
 .token-hero-unit {
   font-weight: 500;
-  font-size: 40px;
-  font-size: clamp(32px, 6cqw, 56px);
+  font-size: 28px;
+  font-size: clamp(24px, 4cqw, 36px);
   line-height: 1;
 }
 
