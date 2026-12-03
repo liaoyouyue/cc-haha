@@ -233,6 +233,8 @@ export type SettingsSwitchRowProps = {
   description?: ReactNode
   /** See `SettingsRowProps.help`. */
   help?: ReactNode
+  /** Optional secondary control placed inline beside the switch (e.g. a Test button). */
+  action?: ReactNode
   checked: boolean
   onChange: (checked: boolean) => void
   disabled?: boolean
@@ -249,6 +251,7 @@ export function SettingsSwitchRow({
   title,
   description,
   help,
+  action,
   checked,
   onChange,
   disabled,
@@ -266,6 +269,7 @@ export function SettingsSwitchRow({
       className={className}
       data-testid={testId}
     >
+      {action}
       <Switch checked={checked} onChange={onChange} disabled={disabled} label={title} labelHidden />
     </SettingsRow>
   )
