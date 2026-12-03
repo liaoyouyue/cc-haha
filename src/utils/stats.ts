@@ -153,10 +153,14 @@ type UsageLike = {
 function cacheCreationTokens(usage: UsageLike): number {
   const split = usage.cache_creation
   if (split) {
-    return (
+    const splitTotal =
       (split.ephemeral_5m_input_tokens || 0) +
       (split.ephemeral_1h_input_tokens || 0)
-    )
+    // Some gateways send an all-zero cache_creation split alongside a
+    // populated aggregate cache_creation_input_tokens (observed: 44288 with
+    // ephemeral_5m=0 and ephemeral_1h=0). Taking the split alone drops the
+    // real value, so keep whichever is larger.
+    return Math.max(splitTotal, usage.cache_creation_input_tokens || 0)
   }
   return usage.cache_creation_input_tokens || 0
 }

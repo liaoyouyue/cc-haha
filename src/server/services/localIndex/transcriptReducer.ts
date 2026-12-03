@@ -388,7 +388,11 @@ function pricedTokens(usage: ReducerUsage): PricedTokens {
 function cacheCreationTokens(usage: ReducerUsage): number {
   const split = usage.cache_creation
   if (split) {
-    return (split.ephemeral_5m_input_tokens ?? 0) + (split.ephemeral_1h_input_tokens ?? 0)
+    const splitTotal =
+      (split.ephemeral_5m_input_tokens ?? 0) + (split.ephemeral_1h_input_tokens ?? 0)
+    // Same rule as src/utils/stats.ts: an all-zero split must not hide a
+    // populated aggregate cache_creation_input_tokens.
+    return Math.max(splitTotal, usage.cache_creation_input_tokens ?? 0)
   }
   return usage.cache_creation_input_tokens ?? 0
 }

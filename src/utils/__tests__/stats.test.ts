@@ -40,6 +40,10 @@ function assistantEntry(
     output_tokens?: number
     cache_read_input_tokens?: number
     cache_creation_input_tokens?: number
+    cache_creation?: {
+      ephemeral_5m_input_tokens?: number
+      ephemeral_1h_input_tokens?: number
+    }
   },
   options: {
     model?: string
@@ -157,6 +161,38 @@ describe('activity stats token accounting', () => {
       outputTokens: 22,
       cacheReadInputTokens: 30,
       cacheCreationInputTokens: 40,
+    })
+  })
+
+  it('keeps the aggregate cache_creation_input_tokens when the split is all zero', async () => {
+    const day = dateKey(-1)
+
+    await writeJsonl(projectFile('zero-split-session'), [
+      userEntry('user-split', at(day, '10:00:00')),
+      assistantEntry(
+        'assistant-split',
+        at(day, '10:01:00'),
+        {
+          input_tokens: 54,
+          output_tokens: 182,
+          cache_read_input_tokens: 0,
+          cache_creation_input_tokens: 44288,
+          cache_creation: {
+            ephemeral_5m_input_tokens: 0,
+            ephemeral_1h_input_tokens: 0,
+          },
+        },
+        { parentUuid: 'user-split' },
+      ),
+    ])
+
+    const stats = await aggregateClaudeCodeStatsForRange('all')
+
+    expect(stats.modelUsage['claude-test']).toMatchObject({
+      inputTokens: 54,
+      outputTokens: 182,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 44288,
     })
   })
 
