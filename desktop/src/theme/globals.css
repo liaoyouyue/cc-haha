@@ -834,7 +834,7 @@
   --cc-series-6: #B03A63;
   --cc-series-7: #3D8B37;
   --cc-series-8: #2E86C1;
-  --cc-series-9: #A6A6A6;
+  --cc-series-9: #C6C6C6;
 
   /* Crisp neutral black elevation: whisper-light contact hairline + calm ambient depth. */
   --cc-shadow-card: 0 0 0 0.5px rgba(0, 0, 0, 0.06), 0 1px 2px rgba(0, 0, 0, 0.03), 0 4px 12px -4px rgba(0, 0, 0, 0.05);
@@ -929,7 +929,7 @@
   --cc-series-6: #C75C7E;
   --cc-series-7: #4FA247;
   --cc-series-8: #3D9BD4;
-  --cc-series-9: #ADADAD;
+  --cc-series-9: #BEBEBE;
 
   --cc-shadow-card: 0 0 0 0.5px rgba(255, 255, 255, 0.06), 0 1px 2px rgba(0, 0, 0, 0.24), 0 4px 12px -4px rgba(0, 0, 0, 0.30);
   --cc-shadow-composer: 0 0 0 0.5px rgba(255, 255, 255, 0.08), 0 2px 8px rgba(0, 0, 0, 0.26), 0 10px 24px -10px rgba(0, 0, 0, 0.38);
@@ -2655,17 +2655,17 @@ body.sidebar-resizing * {
   font-synthesis: none;
   /* Safari 15 WebViews (the Tauri build on macOS 12) have no container units and would drop the
      clamp(), leaving the numeral at body size; the plain value is what they get. */
-  font-size: 88px;
-  font-size: clamp(64px, 11cqw, 104px);
-  line-height: 0.9;
+  font-size: 76px;
+  font-size: clamp(56px, 8.5cqw, 88px);
+  line-height: 0.95;
   letter-spacing: -0.05em;
   font-variant-numeric: tabular-nums;
 }
 
 .token-hero-unit {
   font-weight: 500;
-  font-size: 28px;
-  font-size: clamp(24px, 4cqw, 36px);
+  font-size: 24px;
+  font-size: clamp(20px, 3.4cqw, 30px);
   line-height: 1;
 }
 

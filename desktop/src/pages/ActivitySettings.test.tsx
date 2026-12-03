@@ -245,19 +245,19 @@ describe('ActivitySettings', () => {
     expect(within(row).getByText('2.6M new')).toBeInTheDocument()
   })
 
-  it('draws the stream of the last 90 days by model and labels the real peak', async () => {
+  it('draws the stream of the last 30 days by model and labels the real peak', async () => {
     render(<ActivitySettings />)
 
     await flushActivityLoad()
 
-    const chart = screen.getByRole('img', { name: 'Daily tokens by model, last 90 days' })
+    const chart = screen.getByRole('img', { name: 'Daily tokens by model, last 30 days' })
     expect(chart.querySelectorAll('path')).toHaveLength(1)
     expect(chart.querySelector('path')).toHaveAttribute('fill', 'var(--color-series-1)')
     // One target per day, each naming its date and exact amount.
     const dayLabels = screen
       .getAllByRole('button', { name: / · \S+ Tokens \(/ })
       .map((button) => button.getAttribute('aria-label'))
-    expect(dayLabels).toHaveLength(90)
+    expect(dayLabels).toHaveLength(30)
     expect(dayLabels[dayLabels.length - 1]).toBe('May 9, 2026 · 128k Tokens (128,000)')
     expect(screen.getByTestId('stream-peak')).toHaveTextContent('Peak 2.7M · 4/20')
     // Columns stand on a zero baseline against round grid values: the peak is 2.67M, so 1M and 2M.
@@ -351,7 +351,7 @@ describe('ActivitySettings', () => {
     await flushActivityLoad()
 
     const hero = screen.getByTestId('token-total-value')
-    const stream = screen.getByRole('img', { name: 'Daily tokens by model, last 90 days' })
+    const stream = screen.getByRole('img', { name: 'Daily tokens by model, last 30 days' })
     const figures = screen.getByText('Longest task')
     const activity = screen.getByRole('heading', { name: 'Token Activity' })
     const models = screen.getByRole('heading', { name: 'Model details' })
@@ -613,8 +613,8 @@ describe('ActivitySettings', () => {
     expect(screen.getByTestId('token-total-value')).toHaveTextContent('2.9')
     expect(screen.getByRole('heading', { name: 'Token Activity' })).toBeInTheDocument()
     // …but the window has nothing to chart, and the page says that rather than leaving a blank box.
-    expect(screen.getByText('No token usage in the last 90 days')).toBeInTheDocument()
-    expect(screen.queryByRole('img', { name: 'Daily tokens by model, last 90 days' })).not.toBeInTheDocument()
+    expect(screen.getByText('No token usage in the last 30 days')).toBeInTheDocument()
+    expect(screen.queryByRole('img', { name: 'Daily tokens by model, last 30 days' })).not.toBeInTheDocument()
     expect(screen.queryByTestId('stream-peak')).not.toBeInTheDocument()
   })
 

@@ -113,12 +113,12 @@ describe('TokenStreamChart day detail', () => {
       // The peak (4M on a 4.4M scale) tops out well inside the chart, so the preview starts level with it.
       fireEvent.mouseEnter(dayButton(OCT_14))
       expect(preview()).toHaveStyle({ left: `${0.3 * 928 + 14}px` })
-      expect(top()).toBeCloseTo(300 - (4 / 4.4) * (300 - 44), 3)
+      expect(top()).toBeCloseTo(380 - (4 / 4.4) * (380 - 44), 3)
 
       // A short column would push a level preview past the baseline, so it slides up to end there.
       fireEvent.mouseEnter(dayButton(OCT_13))
       expect(preview()).toHaveStyle({ left: `${0.1 * 928 + 14}px` })
-      expect(top()).toBe(300 - 120)
+      expect(top()).toBe(380 - 120)
 
       // The last day has no room to its right.
       fireEvent.mouseEnter(dayButton(OCT_17))

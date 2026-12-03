@@ -19,7 +19,8 @@ import { getDailyTokenMap } from '../features/tokenUsage/heatmapModel'
 import { getProfileAvatarSource, useActivityProfile } from '../features/tokenUsage/useActivityProfile'
 import { buildDailyModelSeries, rankModels } from '../features/tokenUsage/usageModel'
 
-const STREAM_DAYS = 90
+/** The stream shows the last month: 90 days of columns are too thin to read, and the heatmap above already carries the long view. */
+const STREAM_DAYS = 30
 
 function formatTaskDuration(duration: number | undefined, locale: Locale, t: ReturnType<typeof useTranslation>) {
   if (!duration || duration <= 0) return t('settings.activity.noDuration')

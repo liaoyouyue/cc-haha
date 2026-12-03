@@ -18,7 +18,7 @@ import {
 } from './usageModel'
 
 const WIDTH = 928
-const HEIGHT = 300
+const HEIGHT = 380
 const CARD_WIDTH = 296
 /** Space between a day's column and the card or preview beside it. */
 const BESIDE_GAP = 14
