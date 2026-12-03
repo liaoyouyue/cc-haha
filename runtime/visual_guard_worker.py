@@ -739,7 +739,7 @@ def read_text(hwnd, region, wait_seconds, accurate=False):
     cache_key = (hwnd, tuple(region) if region else None, accurate)
     cached = ocr_cache.get(cache_key)
     if cached and cached[0] == digest:
-        return image, [dict(line) for line in cached[1]]
+        return image, [dict(line) for line in cached[1]], digest
 
     rows = None
     if not accurate:
@@ -773,7 +773,7 @@ def read_text(hwnd, region, wait_seconds, accurate=False):
     for item in lines:
         item.pop("_top")
     ocr_cache[cache_key] = (digest, [dict(line) for line in lines])
-    return image, lines
+    return image, lines, digest
 
 
 def item_key(item):
@@ -782,13 +782,17 @@ def item_key(item):
     return (item["source"], item.get("role", ""), label or "", tuple(item["box"]))
 
 
-def annotate(image, items):
+def annotate(image, items, redact_boxes=()):
     """Draw numbered boxes so a vision model can pick a target by number
-    instead of estimating pixels. Only the drawing is local; no model runs."""
+    instead of estimating pixels. Only the drawing is local; no model runs.
+    redact_boxes are painted solid black first — a password field's pixels
+    never leave the machine."""
     from PIL import ImageDraw
 
     marked = image.copy()
     draw = ImageDraw.Draw(marked)
+    for left, top, width, height in redact_boxes:
+        draw.rectangle([left, top, left + width, top + height], fill=(0, 0, 0))
     for item in items:
         left, top, width, height = item["box"]
         draw.rectangle([left, top, left + width, top + height], outline=(220, 38, 38), width=2)
@@ -796,7 +800,73 @@ def annotate(image, items):
     return marked
 
 
-def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False):
+def downscale(image, max_width):
+    """等比缩小到 max_width 以内；坐标是原图的，缩放只影响看图，不影响点击。"""
+    try:
+        limit = int(max_width or 0)
+    except (TypeError, ValueError):
+        return image
+    if limit <= 0 or image.width <= limit:
+        return image
+    ratio = limit / image.width
+    return image.resize((limit, max(1, round(image.height * ratio))), Image.LANCZOS)
+
+
+def redact_lines(elements, lines):
+    """密码框里的文字用圆点替换：OCR 偶尔会从密码框边缘读出字符，
+    返回前按密码框的包围盒遮掉。"""
+    boxes = [item["box"] for item in elements if item.get("password")]
+    if not boxes:
+        return
+    for line in lines:
+        center = line.get("center") or [0, 0]
+        x, y = int(center[0]), int(center[1])
+        for left, top, width, height in boxes:
+            if left <= x <= left + width and top <= y <= top + height:
+                line["redacted"] = True
+                line["text"] = "•" * min(12, max(4, len(line["text"])))
+                break
+
+
+# 控件树缓存：画面没变时复用上一次的树。摘要只覆盖截图区域，所以只在读
+# 整窗（region=None）时缓存——区域外的变化不会让区域摘要失效，缓存会过期。
+tree_cache = {}
+# DOM 模式同理，另带网页区域。
+dom_cache = {}
+
+
+def read_tree_cached(hwnd, region, digest, loader):
+    if digest is None or region is not None:
+        return loader()
+    cached = tree_cache.get(hwnd)
+    if cached and cached[0] == digest:
+        return [dict(item) for item in cached[1]]
+    rows = loader()
+    tree_cache[hwnd] = (digest, [dict(item) for item in rows])
+    return rows
+
+
+def read_dom_cached(hwnd, digest, loader):
+    if digest is None:
+        return loader()
+    cached = dom_cache.get(hwnd)
+    if cached and cached[0] == digest:
+        page = cached[1]
+        return {
+            "rows": [dict(item) for item in page["rows"]],
+            "region": list(page["region"]) if page.get("region") else None,
+        }
+    page = loader()
+    if page is not None:
+        dom_cache[hwnd] = (digest, {
+            "rows": [dict(item) for item in page["rows"]],
+            "region": page.get("region"),
+        })
+    return page
+
+
+def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False,
+        max_width=None):
     """Read the window as positioned text, in screen coordinates.
 
     Two independent reads, returned side by side rather than merged: the
@@ -805,19 +875,22 @@ def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False
     merge would only invent disagreements.
 
     Every element and line carries an `id`; mark=True draws those same ids on
-    the picture, so "click #12" means one thing in both views.
+    the picture, so "click #12" means one thing in both views. max_width caps
+    the returned picture's width (coordinates stay original).
 
     dom=True keeps only the page content of a browser (its Document subtree,
     browser chrome excluded); it falls back to the whole window when no page
     is exposed. A hung window is reported through tree_timeout instead of
-    stalling the read; OCR still returns.
+    stalling the read; OCR still returns. When the frame has not changed since
+    the last read, the control tree is reused instead of re-walked.
     """
+    image, lines, digest = read_text(hwnd, region, wait_seconds, accurate)
     elements = []
     tree_timeout = False
     dom_fallback = False
     if dom:
         try:
-            page = read_dom(hwnd)
+            page = read_dom_cached(hwnd, digest, lambda: read_dom(hwnd))
         except ReadTimeout:
             page, tree_timeout = None, True
         if page:
@@ -828,11 +901,11 @@ def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False
             dom_fallback = True
     if not dom or dom_fallback:
         try:
-            elements = read_controls(hwnd)
+            elements = read_tree_cached(hwnd, region, digest, lambda: read_controls(hwnd))
         except ReadTimeout:
             tree_timeout = True
             elements = []
-    image, lines = read_text(hwnd, region, wait_seconds, accurate)
+    redact_lines(elements, lines)
     readable = [item["name"] for item in elements if item["name"]]
     items = elements + lines
     for index, item in enumerate(items):
@@ -861,7 +934,9 @@ def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False
         current = {item_key(item) for item in items}
         result["items"] = items
         result["changed"] = previous is None or current != previous
-        result["image_png_base64"] = encode_png(annotate(image, items))
+        redact_boxes = [item["box"] for item in elements if item.get("password")]
+        result["image_png_base64"] = encode_png(
+            downscale(annotate(image, items, redact_boxes), max_width))
         snapshots[key] = current
     return result
 
@@ -953,7 +1028,7 @@ def find(hwnd, query, region=None, wait_seconds=0, accurate=False, dom=False):
         if tree_timeout:
             result["tree_timeout"] = True
         return result
-    _, lines = read_text(hwnd, region, wait_seconds, accurate)
+    _, lines, _ = read_text(hwnd, region, wait_seconds, accurate)
     text_hits = [line for line in lines if needle in squash(line["text"])]
     # An OCR hit is pixels, not a control. The same words can be a plain label
     # and a button, so let the control tree say which one can be acted on.
@@ -1016,6 +1091,8 @@ def render_tree(result):
             meta.append("focused")
         if item.get("password"):
             meta.append("password")
+        if item.get("redacted"):
+            meta.append("redacted")
         if item.get("value"):
             meta.append(f'value: "{item["value"]}"')
         if item.get("range"):
@@ -1219,6 +1296,7 @@ def handle(command):
         return see(
             int(args["hwnd"]), args.get("region"), wait,
             bool(args.get("mark")), bool(args.get("accurate")), bool(args.get("dom")),
+            args.get("max_width"),
         )
     if action == "find":
         return find(
@@ -1404,6 +1482,49 @@ def selftest():
     finally:
         globals()["read_controls"] = original_controls
     print("PASS: wait_for returns when an element appears and times out cleanly")
+
+    # 图片缩放：只缩图，不动坐标
+    big = Image.new("RGB", (2000, 1000))
+    assert downscale(big, 1000).size == (1000, 500)
+    assert downscale(big, None) is big
+    assert downscale(Image.new("RGB", (800, 600)), 1600).size == (800, 600)
+    assert downscale(Image.new("RGB", (800, 600)), 0).size == (800, 600)
+    print("PASS: downscale caps width and keeps aspect ratio")
+
+    # 密码框遮蔽：框内文字换成圆点，框外的原样
+    elements = [{"password": True, "box": [100, 100, 200, 30]}]
+    lines = [{"text": "hunter2", "center": [150, 110]},
+             {"text": "正常文字", "center": [500, 500]}]
+    redact_lines(elements, lines)
+    assert lines[0]["text"] == "•" * 7 and lines[0].get("redacted"), lines
+    assert lines[1]["text"] == "正常文字" and not lines[1].get("redacted"), lines
+    marked = annotate(Image.new("RGB", (50, 50), (255, 255, 255)),
+                      [{"box": [5, 5, 10, 10], "id": 0}], [(30, 30, 10, 10)])
+    assert marked.getpixel((35, 35)) == (0, 0, 0), marked.getpixel((35, 35))
+    print("PASS: redact_lines dots password text and annotate paints the box black")
+
+    # 控件树缓存：同一画面复用、画面变化重读、区域读取不走缓存、返回副本
+    tree_cache.clear()
+    calls = []
+
+    def loader():
+        calls.append(1)
+        return [{"name": "保存", "box": [0, 0, 10, 10]}]
+
+    first = read_tree_cached(1, None, "d1", loader)
+    second = read_tree_cached(1, None, "d1", loader)
+    assert len(calls) == 1, calls
+    first[0]["name"] = "改坏的"
+    assert second[0]["name"] == "保存", second  # 缓存给的是副本
+    assert read_tree_cached(1, None, "d2", loader)[0]["name"] == "保存"
+    assert len(calls) == 2, calls
+    read_tree_cached(1, [0, 0, 10, 10], "d2", loader)
+    assert len(calls) == 3, calls  # 带区域不缓存
+    dom_cache.clear()
+    page = read_dom_cached(9, "d1", lambda: {"rows": [{"name": "页面"}], "region": [1, 2, 3, 4]})
+    again = read_dom_cached(9, "d1", lambda: (_ for _ in ()).throw(AssertionError("不应重读")))
+    assert again["rows"][0]["name"] == "页面" and again["region"] == [1, 2, 3, 4], again
+    print("PASS: tree/dom caches reuse unchanged frames and hand out copies")
     return 0
 
 

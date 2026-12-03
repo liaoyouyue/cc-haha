@@ -73,6 +73,10 @@ TOOLS = [
                         "比 json 省大量 token，编号与 mark 图上的一致；默认 json"
                     ),
                 },
+                "max_width": {
+                    "type": "integer", "minimum": 200, "maximum": 4096,
+                    "description": "mark 返回图的最大宽度，超过则等比缩小（坐标仍是原图坐标）",
+                },
             },
             "additionalProperties": False,
         },
@@ -162,6 +166,7 @@ def call_tool(name, args):
         sight = worker.see(
             resolve_target(args.get("target")), args.get("region"), 0,
             bool(args.get("mark")), bool(args.get("accurate")), bool(args.get("dom")),
+            args.get("max_width"),
         )
         sight["lines"] = sight["lines"][:MAX_LINES]
         png = sight.pop("image_png_base64", None)
@@ -196,7 +201,7 @@ def handle(request):
         return {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "real-eye", "version": "1.1.0"},
+            "serverInfo": {"name": "real-eye", "version": "1.2.0"},
         }
     if method == "tools/list":
         return {"tools": TOOLS}
