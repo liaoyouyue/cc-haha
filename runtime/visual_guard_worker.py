@@ -770,21 +770,23 @@ def looks_underread(rows, image):
     return rows is not None and len(rows) < 2 and image.height > 300
 
 
-def read_text(hwnd, region, wait_seconds, accurate=False):
+def read_text(hwnd, region, wait_seconds, accurate=False, image=None):
     """OCR pass: positioned text for apps that expose no control tree, and for
     text drawn inside a single control the tree cannot break apart.
 
     Default is the fast system engine; accurate=True pays ~3 s for RapidOCR,
-    which reads Chinese more reliably."""
+    which reads Chinese more reliably. Pass a pre-captured image to skip the
+    screenshot step (used by see()/find() so they screenshot once)."""
     global ocr_engine
+    if image is None:
+        image = capture_when_ready(hwnd, region, wait_seconds)
     origin_left, origin_top, _, _ = capture_rect(hwnd, region)
-    image = capture_when_ready(hwnd, region, wait_seconds)
     # OCR is the expensive half; a window that has not repainted cannot have
     # new text. Comparing the frame first makes repeat reads nearly free.
-    digest = hashlib.sha1(image.tobytes()).hexdigest()
+    digest = frame_digest(image)
     cache_key = (hwnd, tuple(region) if region else None, accurate)
     cached = ocr_cache.get(cache_key)
-    if cached and cached[0] == digest:
+    if cached and same_frame(cached[0], digest):
         return image, [dict(line) for line in cached[1]], digest
 
     rows = None
@@ -820,6 +822,37 @@ def read_text(hwnd, region, wait_seconds, accurate=False):
         item.pop("_top")
     ocr_cache[cache_key] = (digest, [dict(line) for line in lines])
     return image, lines, digest
+
+
+def frame_digest(image):
+    """画面的"变化容忍度摘要"。
+
+    严格 sha1 会被光标闪烁和角标动画（实测 <0.01% 像素）永久击穿，缓存全失效。
+    按 32px 分块算平均灰度：抖动挪不动块的均值，真实内容变化挪一大片。
+    返回 (块均值矩阵, 精细校验值)；same_frame 负责带容差比较。
+    """
+    gray = np.asarray(image.convert("L"), dtype=np.float32)
+    height, width = gray.shape
+    block = 32
+    rows, cols = height // block, width // block
+    if rows < 4 or cols < 4:
+        return None, hashlib.sha1(image.tobytes()).hexdigest()
+    cells = gray[:rows * block, :cols * block].reshape(rows, block, cols, block).mean(axis=(1, 3))
+    return cells, hashlib.sha1(image.tobytes()).hexdigest()
+
+
+def same_frame(digest_a, digest_b, tolerance=4):
+    """块均值逐块比对，平均差 ≤tolerance 灰度级视为同一画面。
+
+    光标闪烁/角标动画只动 <0.01% 像素，对块均值的影响远低于 4；真实内容
+    变化（聊天新消息、面板切换）整片块挪动，平均差远超 4。
+    """
+    if digest_a is None or digest_b is None or digest_a[0] is None or digest_b[0] is None:
+        return False
+    cells_a, cells_b = digest_a[0], digest_b[0]
+    if cells_a.shape != cells_b.shape:
+        return False
+    return float(np.abs(cells_a - cells_b).mean()) <= tolerance
 
 
 def item_key(item):
@@ -885,7 +918,7 @@ def read_tree_cached(hwnd, region, digest, loader):
     if digest is None or region is not None:
         return loader()
     cached = tree_cache.get(hwnd)
-    if cached and cached[0] == digest:
+    if cached and same_frame(cached[0], digest):
         return [dict(item) for item in cached[1]]
     rows = loader()
     tree_cache[hwnd] = (digest, [dict(item) for item in rows])
@@ -896,7 +929,7 @@ def read_dom_cached(hwnd, digest, loader):
     if digest is None:
         return loader()
     cached = dom_cache.get(hwnd)
-    if cached and cached[0] == digest:
+    if cached and same_frame(cached[0], digest):
         page = cached[1]
         return {
             "rows": [dict(item) for item in page["rows"]],
@@ -973,7 +1006,7 @@ def read_document_cached(hwnd, region, digest, loader):
     if digest is None or region is not None:
         return loader()
     cached = document_cache.get(hwnd)
-    if cached and cached[0] == digest:
+    if cached and same_frame(cached[0], digest):
         return dict(cached[1])
     document = loader()
     if document is not None:
@@ -1117,9 +1150,11 @@ def find(hwnd, query, region=None, wait_seconds=0, accurate=False, dom=False):
     controls = []
     tree_timeout = False
     dom_fallback = False
+    # 先截一次图拿 digest：控件树、OCR 都按它走缓存，画面没变就都不重跑
+    image, _, digest = read_text(hwnd, region, 0, accurate)
     if dom:
         try:
-            page = read_dom(hwnd)
+            page = read_dom_cached(hwnd, digest, lambda: read_dom(hwnd))
         except ReadTimeout:
             page, tree_timeout = None, True
         if page:
@@ -1130,7 +1165,7 @@ def find(hwnd, query, region=None, wait_seconds=0, accurate=False, dom=False):
             dom_fallback = True
     if not dom or dom_fallback:
         try:
-            controls = read_controls(hwnd)
+            controls = read_tree_cached(hwnd, region, digest, lambda: read_controls(hwnd))
         except ReadTimeout:
             tree_timeout = True
             controls = []
@@ -1154,7 +1189,7 @@ def find(hwnd, query, region=None, wait_seconds=0, accurate=False, dom=False):
         if tree_timeout:
             result["tree_timeout"] = True
         return result
-    _, lines, _ = read_text(hwnd, region, wait_seconds, accurate)
+    _, lines, _ = read_text(hwnd, region, wait_seconds, accurate, image)
     text_hits = [line for line in lines if needle in squash(line["text"])]
     # An OCR hit is pixels, not a control. The same words can be a plain label
     # and a button, so let the control tree say which one can be acted on.
@@ -1647,18 +1682,27 @@ def selftest():
         calls.append(1)
         return [{"name": "保存", "box": [0, 0, 10, 10]}]
 
-    first = read_tree_cached(1, None, "d1", loader)
-    second = read_tree_cached(1, None, "d1", loader)
+    d1 = frame_digest(Image.new("RGB", (320, 320), (200, 200, 200)))
+    d2 = frame_digest(Image.new("RGB", (320, 320), (40, 40, 40)))
+    first = read_tree_cached(1, None, d1, loader)
+    second = read_tree_cached(1, None, d1, loader)
     assert len(calls) == 1, calls
     first[0]["name"] = "改坏的"
     assert second[0]["name"] == "保存", second  # 缓存给的是副本
-    assert read_tree_cached(1, None, "d2", loader)[0]["name"] == "保存"
+    assert read_tree_cached(1, None, d2, loader)[0]["name"] == "保存"
     assert len(calls) == 2, calls
-    read_tree_cached(1, [0, 0, 10, 10], "d2", loader)
+    read_tree_cached(1, [0, 0, 10, 10], d2, loader)
     assert len(calls) == 3, calls  # 带区域不缓存
+    # 抖动容忍：同画面差几个像素仍算未变
+    jitter = Image.new("RGB", (320, 320), (200, 200, 200))
+    for x in range(50, 58):
+        jitter.putpixel((x, 64), (30, 30, 30))
+    d_jitter = frame_digest(jitter)
+    assert same_frame(d1, d_jitter), "小抖动不应击穿缓存"
+    assert not same_frame(d1, d2), "内容变化必须击穿缓存"
     dom_cache.clear()
-    page = read_dom_cached(9, "d1", lambda: {"rows": [{"name": "页面"}], "region": [1, 2, 3, 4]})
-    again = read_dom_cached(9, "d1", lambda: (_ for _ in ()).throw(AssertionError("不应重读")))
+    page = read_dom_cached(9, d1, lambda: {"rows": [{"name": "页面"}], "region": [1, 2, 3, 4]})
+    again = read_dom_cached(9, d1, lambda: (_ for _ in ()).throw(AssertionError("不应重读")))
     assert again["rows"][0]["name"] == "页面" and again["region"] == [1, 2, 3, 4], again
     print("PASS: tree/dom caches reuse unchanged frames and hand out copies")
 
@@ -1677,9 +1721,10 @@ def selftest():
     assert _pattern_text(_FakeDocument(), 4) == "第一段\n第"  # 多读 1 字，由调用方判 truncated
     assert _pattern_text(object(), 10) is None
     document_cache.clear()
-    first = read_document_cached(5, None, "d1", lambda: {"text": "正文", "chars": 2})
+    doc_digest = frame_digest(Image.new("RGB", (320, 320), (120, 120, 120)))
+    first = read_document_cached(5, None, doc_digest, lambda: {"text": "正文", "chars": 2})
     first["text"] = "改坏的"
-    second = read_document_cached(5, None, "d1", lambda: (_ for _ in ()).throw(AssertionError("不应重读")))
+    second = read_document_cached(5, None, doc_digest, lambda: (_ for _ in ()).throw(AssertionError("不应重读")))
     assert second["text"] == "正文", second
     print("PASS: TextPattern extraction reads full text and caches by frame digest")
 
