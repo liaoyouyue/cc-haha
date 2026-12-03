@@ -33,7 +33,7 @@ import { IconButton } from '@/components/ui/IconButton'
 import { Modal } from '@/components/ui/Modal'
 import { useTranslation } from '../../i18n'
 import type { TranslationKey } from '../../i18n'
-import { isMemoryMarkdownPath, memoryFileLabel } from '../../lib/memoryHits'
+import { useScrollEdgeFade } from '@/hooks/useScrollEdgeFade'
 import { SETTINGS_TAB_ID, useTabStore } from '../../stores/tabStore'
 import { useActivityDisplayModeStore } from '@/stores/activityDisplayModeStore'
 import { listPendingPermissions, useChatStore } from '../../stores/chatStore'
@@ -758,6 +758,7 @@ function AgentCallCard({
 }) {
   const [expanded, setExpanded] = useState(false)
   const [previewOpen, setPreviewOpen] = useState(false)
+  const previewScrollFade = useScrollEdgeFade<HTMLDivElement>()
   const t = useTranslation()
   const workspaceSessionId = sessionId ? resolveWorkspaceSessionId(sessionId) : undefined
   const workDir = useWorkspaceContentStore((s) => (
@@ -1022,7 +1023,11 @@ function AgentCallCard({
         title={description || t('agentStatus.resultTitle')}
         width={900}
       >
-        <div className="scrollbar-autohide scroll-edge-fade max-h-[70vh] overflow-y-auto">
+        <div
+          ref={previewScrollFade.ref}
+          {...previewScrollFade.fadeProps}
+          className="scrollbar-autohide scroll-edge-fade max-h-[70vh] overflow-y-auto"
+        >
           <MarkdownRenderer
             content={previewText || errorText}
             resolveImageSrc={resolvePreviewImageSrc}
@@ -1168,6 +1173,16 @@ function getToolFilePath(input: unknown): string | null {
   const record = input as Record<string, unknown>
   const filePath = record.file_path ?? record.path
   return typeof filePath === 'string' ? filePath : null
+}
+
+function isMemoryMarkdownPath(path: string): boolean {
+  const normalized = path.replace(/\\/g, '/')
+  return normalized.endsWith('.md') && normalized.includes('/memory/')
+}
+
+function memoryFileLabel(path: string): string {
+  const normalized = path.replace(/\\/g, '/')
+  return normalized.split('/').pop() || normalized
 }
 
 function extractMemoryPreview(content: unknown): { text?: string; lineHint?: string } {
