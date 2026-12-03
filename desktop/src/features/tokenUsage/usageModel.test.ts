@@ -3,6 +3,7 @@ import { describe, expect, it } from 'vitest'
 import type { ActivityStatsResponse } from '../../api/activityStats'
 import {
   COLORED_MODEL_SLOTS,
+  familyOf,
   COLUMN_TOP_PAD,
   OTHER_MODELS_ID,
   formatModelName,
@@ -394,5 +395,19 @@ describe('formatShare', () => {
     expect(formatShare(1, 2, 'en')).toBe('50%')
     expect(formatShare(34, 1000, 'en')).toBe('3.4%')
     expect(formatShare(5, 0, 'en')).toBe('0%')
+  })
+})
+
+describe('familyOf', () => {
+  it('groups the provider spellings of one upstream', () => {
+    expect(familyOf('deepseek-v4-flash')).toBe('deepseek')
+    expect(familyOf('sn-deepseek-v4-1-flash-1017')).toBe('deepseek')
+    expect(familyOf('glm-5.3-flash')).toBe('glm')
+    expect(familyOf('zai_glm-5.3-flash')).toBe('glm')
+    expect(familyOf('hy4flash-free')).toBe('hy4')
+    expect(familyOf('space-bunny-free')).toBe('space-bunny')
+    expect(familyOf('auto:freeworker')).toBe('auto')
+    expect(familyOf('minimax-m3.1-flash')).toBe('minimax')
+    expect(familyOf('some-unknown-model')).toBe('some-unknown-model')
   })
 })

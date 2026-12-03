@@ -17,7 +17,7 @@ import { TokenStreamChart } from '../features/tokenUsage/TokenStreamChart'
 import { formatTokenAmount } from '../features/tokenUsage/formatTokenUnits'
 import { getDailyTokenMap } from '../features/tokenUsage/heatmapModel'
 import { getProfileAvatarSource, useActivityProfile } from '../features/tokenUsage/useActivityProfile'
-import { buildDailyModelSeries, rankModels } from '../features/tokenUsage/usageModel'
+import { buildDailyModelSeries, rankFamilies, rankModels } from '../features/tokenUsage/usageModel'
 
 /** The stream shows the last month: 90 days of columns are too thin to read, and the heatmap above already carries the long view. */
 const STREAM_DAYS = 30
@@ -113,7 +113,9 @@ export function ActivitySettings({ browserMode = false }: { browserMode?: boolea
 
   const otherLabel = t('settings.activity.otherModels')
   const models = useMemo(() => rankModels(stats, otherLabel), [stats, otherLabel])
-  const daily = useMemo(() => buildDailyModelSeries(stats, models, STREAM_DAYS, new Date()), [stats, models])
+  // The chart colours families; the model table below still lists every model.
+  const families = useMemo(() => rankFamilies(stats, otherLabel), [stats, otherLabel])
+  const daily = useMemo(() => buildDailyModelSeries(stats, families, STREAM_DAYS, new Date()), [stats, families])
   const dayActivity = useMemo(() => new Map((stats?.dailyActivity ?? []).map((day) => [day.date, day])), [stats])
   const totalTokens = useMemo(
     () => [...getDailyTokenMap(stats).values()].reduce((sum, tokens) => sum + tokens, 0),
@@ -212,7 +214,7 @@ export function ActivitySettings({ browserMode = false }: { browserMode?: boolea
 
           {hasUsage ? (
             <>
-              <TokenStreamChart days={daily} models={models} activity={dayActivity} locale={locale} className="mt-10 @[560px]:mt-14" />
+              <TokenStreamChart days={daily} models={families} activity={dayActivity} locale={locale} className="mt-10 @[560px]:mt-14" />
               <StatsRow tiles={tiles} />
               <div className="mt-14">
                 <TokenHeatmap stats={stats} locale={locale} />

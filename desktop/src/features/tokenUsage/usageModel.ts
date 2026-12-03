@@ -114,6 +114,63 @@ function firstSeenByModel(stats: ActivityStatsResponse | null) {
 }
 
 /**
+ * Model ids are provider-specific spellings of the same upstream: `deepseek-v4-flash`,
+ * `sn-deepseek-v4-1-flash-1017` and `pro/deepseek-v4-flash-0731` are one family. The chart colours
+ * families so a handful of hues can cover a page with a hundred model ids instead of folding a
+ * third of it into one gray "other" row.
+ */
+const FAMILY_RULES: ReadonlyArray<readonly [string, RegExp]> = [
+  ['deepseek', /deepseek/],
+  ['glm', /glm/],
+  ['hy4', /hy4/],
+  ['minimax', /minimax/],
+  ['kimi', /kimi/],
+  ['gpt', /gpt/],
+  ['space-bunny', /space[-_]bunny/],
+  ['auto', /auto/],
+  ['spark', /spark/],
+  ['nvidia', /nvidia|nemotron/],
+  ['zai', /^zai/],
+  ['u2', /^u2/],
+  ['lmodel', /^lmodel/],
+]
+
+/** The family a model id belongs to; an id that matches no rule is its own family. */
+export function familyOf(id: string): string {
+  const lower = id.toLowerCase()
+  for (const [family, pattern] of FAMILY_RULES) {
+    if (pattern.test(lower)) return family
+  }
+  return id
+}
+
+/**
+ * The same ranking as {@link rankModels}, over families instead of model ids: the usage of every
+ * model in a family is added up first, so the chart and its legend speak in families while the
+ * model table below still lists every model.
+ */
+export function rankFamilies(stats: ActivityStatsResponse | null, otherLabel: string): RankedModel[] {
+  if (!stats) return []
+  const merged: Record<string, ModelUsage> = {}
+  for (const [id, usage] of Object.entries(stats.modelUsage ?? {})) {
+    const key = familyOf(id)
+    const target = merged[key] ?? (merged[key] = {
+      inputTokens: 0,
+      outputTokens: 0,
+      cacheReadInputTokens: 0,
+      cacheCreationInputTokens: 0,
+      costUSD: 0,
+    })
+    target.inputTokens = (target.inputTokens ?? 0) + (usage.inputTokens ?? 0)
+    target.outputTokens = (target.outputTokens ?? 0) + (usage.outputTokens ?? 0)
+    target.cacheReadInputTokens = (target.cacheReadInputTokens ?? 0) + (usage.cacheReadInputTokens ?? 0)
+    target.cacheCreationInputTokens = (target.cacheCreationInputTokens ?? 0) + (usage.cacheCreationInputTokens ?? 0)
+    target.costUSD = (target.costUSD ?? 0) + (usage.costUSD ?? 0)
+  }
+  return rankModels({ ...stats, modelUsage: merged, unpricedModels: [] }, otherLabel)
+}
+
+/**
  * Models by total tokens, with the colors that tell them apart.
  *
  * A color belongs to a model, not to a rank: the four biggest models take the four hues in the
@@ -179,7 +236,12 @@ export type DailyModelSeries = {
   otherModels: Array<{ id: string; tokens: number }>
 }
 
-/** The trailing `dayCount` days ending `today`, zero-filled, split by ranked model. */
+/** The trailing `dayCount` days ending `today`, zero-filled, split by ranked model.
+ *
+ * `models` may be families (see {@link rankFamilies}): a day's model ids are mapped to their
+ * family before they are looked up, so the column is coloured by family. The models behind a
+ * family's tokens are still named per day, so the day card can list them.
+ */
 export function buildDailyModelSeries(
   stats: ActivityStatsResponse | null,
   models: RankedModel[],
@@ -197,7 +259,7 @@ export function buildDailyModelSeries(
     const byModel = models.map(() => 0)
     const otherModels: DailyModelSeries['otherModels'] = []
     for (const [id, tokens] of Object.entries(tokensByDate.get(date) ?? {})) {
-      const ranked = indexById.get(id)
+      const ranked = indexById.get(familyOf(id))
       const index = ranked ?? otherIndex
       if (index < 0) continue
       byModel[index] = (byModel[index] ?? 0) + tokens
