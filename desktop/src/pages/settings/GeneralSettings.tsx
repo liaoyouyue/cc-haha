@@ -104,6 +104,8 @@ export function GeneralSettings() {
     setMaxOutputTokensEscalationMode,
     agentTeamsEnabled,
     setAgentTeamsEnabled,
+    agentTeamsDefaultForNewSessions,
+    setAgentTeamsDefaultForNewSessions,
     maxConcurrentSubagents,
     setMaxConcurrentSubagents,
     permissionMode,
@@ -170,7 +172,8 @@ export function GeneralSettings() {
   const [promptSuggestionsSaving, setPromptSuggestionsSaving] = useState(false)
   const [autoDreamActionRunning, setAutoDreamActionRunning] = useState(false)
   const [agentTeamsSaving, setAgentTeamsSaving] = useState(false)
-  const [agentTeamsNoticeOpen, setAgentTeamsNoticeOpen] = useState(false)
+  const [agentTeamsDefaultSaving, setAgentTeamsDefaultSaving] = useState(false)
+  const [agentTeamsNoticeTarget, setAgentTeamsNoticeTarget] = useState<'enabled' | 'defaultForNewSessions' | null>(null)
   const [outputEscalationSaving, setOutputEscalationSaving] = useState(false)
   const [subagentLimitInput, setSubagentLimitInput] = useState(String(maxConcurrentSubagents ?? ''))
   const [subagentLimitSaving, setSubagentLimitSaving] = useState(false)
@@ -696,6 +699,18 @@ export function GeneralSettings() {
     }
   }
 
+  const handleAgentTeamsDefaultChange = async (enabled: boolean) => {
+    if (agentTeamsDefaultSaving) return
+    setAgentTeamsDefaultSaving(true)
+    try {
+      await setAgentTeamsDefaultForNewSessions(enabled)
+    } catch {
+      addToast({ type: 'error', message: t('settings.general.agentTeamsSaveFailed') })
+    } finally {
+      setAgentTeamsDefaultSaving(false)
+    }
+  }
+
   const handleOutputEscalationChange = async (mode: typeof maxOutputTokensEscalationMode) => {
     if (outputEscalationSaving || mode === maxOutputTokensEscalationMode) return
     setOutputEscalationSaving(true)
@@ -1205,11 +1220,26 @@ export function GeneralSettings() {
             checked={agentTeamsEnabled}
             onChange={(enabled) => {
               // Turning it on costs tokens and time: explain before saving.
-              if (enabled) setAgentTeamsNoticeOpen(true)
+              if (enabled) setAgentTeamsNoticeTarget('enabled')
               else void handleAgentTeamsChange(false)
             }}
             disabled={agentTeamsSaving}
           />
+          {agentTeamsEnabled && (
+            <SettingsSwitchRow
+              title={t('settings.general.agentTeamsDefaultForNewSessions')}
+              description={agentTeamsDefaultForNewSessions
+                ? t('settings.general.agentTeamsDefaultForNewSessionsHintOn')
+                : t('settings.general.agentTeamsDefaultForNewSessionsHintOff')}
+              checked={agentTeamsDefaultForNewSessions}
+              onChange={(enabled) => {
+                // Defaulting every new session to Agent Teams multiplies token usage: confirm first.
+                if (enabled) setAgentTeamsNoticeTarget('defaultForNewSessions')
+                else void handleAgentTeamsDefaultChange(false)
+              }}
+              disabled={agentTeamsSaving || agentTeamsDefaultSaving}
+            />
+          )}
           <SettingsRow
             title={t('settings.general.maxOutputTokensEscalationTitle')}
             description={t('settings.general.maxOutputTokensEscalationDescription')}
@@ -1794,11 +1824,16 @@ export function GeneralSettings() {
       )}
 
       <AgentTeamsCostDialog
-        open={agentTeamsNoticeOpen}
-        onClose={() => setAgentTeamsNoticeOpen(false)}
+        open={agentTeamsNoticeTarget !== null}
+        onClose={() => setAgentTeamsNoticeTarget(null)}
         onConfirm={() => {
-          setAgentTeamsNoticeOpen(false)
-          void handleAgentTeamsChange(true)
+          const target = agentTeamsNoticeTarget
+          setAgentTeamsNoticeTarget(null)
+          if (target === 'enabled') {
+            void handleAgentTeamsChange(true)
+          } else if (target === 'defaultForNewSessions') {
+            void handleAgentTeamsDefaultChange(true)
+          }
         }}
       />
 
