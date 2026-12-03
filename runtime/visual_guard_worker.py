@@ -865,8 +865,78 @@ def read_dom_cached(hwnd, digest, loader):
     return page
 
 
+def _pattern_text(control, budget):
+    """控件全文（TextPattern）：屏外内容也能一次拿全，不用滚动 + OCR。"""
+    try:
+        pattern = control.GetTextPattern()
+    except Exception:
+        pattern = None
+    if pattern is None:
+        return None
+    try:
+        return (pattern.DocumentRange.GetText(budget + 1) or "")
+    except Exception:
+        return None
+
+
+def _read_document_job(hwnd, budget):
+    """最大的文档控件全文。Document 优先，Edit 兜底。"""
+    root = uiautomation.ControlFromHandle(hwnd)
+    documents, edits = [], []
+    stack = [(root, 0)]
+    while stack:
+        node, depth = stack.pop()
+        if depth > 25:
+            continue
+        try:
+            role = node.ControlTypeName
+            if role in ("DocumentControl", "EditControl"):
+                rect = node.BoundingRectangle
+                area = (rect.right - rect.left) * (rect.bottom - rect.top)
+                (documents if role == "DocumentControl" else edits).append((area, node))
+        except Exception:
+            pass
+        try:
+            stack.extend((child, depth + 1) for child in node.GetChildren())
+        except Exception:
+            pass
+    for pool in (documents, edits):
+        for _, control in sorted(pool, key=lambda pair: -pair[0]):
+            text = _pattern_text(control, budget)
+            if text:
+                return {
+                    "role": control.ControlTypeName,
+                    "name": (control.Name or "").strip()[:100],
+                    "text": text[:budget],
+                    "chars": len(text),
+                    "truncated": len(text) > budget,
+                }
+    return None
+
+
+def read_document(hwnd, budget=20000, timeout=6.0):
+    if uiautomation is None:
+        return None
+    return _answer_in_thread(lambda: _read_document_job(hwnd, budget), timeout)
+
+
+document_cache = {}
+
+
+def read_document_cached(hwnd, region, digest, loader):
+    if digest is None or region is not None:
+        return loader()
+    cached = document_cache.get(hwnd)
+    if cached and cached[0] == digest:
+        return dict(cached[1])
+    document = loader()
+    if document is not None:
+        document_cache[hwnd] = (digest, dict(document))
+    return document
+
+
 def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False,
-        max_width=None):
+        max_width=None, text=False):
     """Read the window as positioned text, in screen coordinates.
 
     Two independent reads, returned side by side rather than merged: the
@@ -880,9 +950,11 @@ def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False
 
     dom=True keeps only the page content of a browser (its Document subtree,
     browser chrome excluded); it falls back to the whole window when no page
-    is exposed. A hung window is reported through tree_timeout instead of
-    stalling the read; OCR still returns. When the frame has not changed since
-    the last read, the control tree is reused instead of re-walked.
+    is exposed. text=True adds the document/edit control's full text through
+    TextPattern — offscreen and virtualized content included, no scrolling.
+    A hung window is reported through tree_timeout instead of stalling the
+    read; OCR still returns. When the frame has not changed since the last
+    read, the control tree is reused instead of re-walked.
     """
     image, lines, digest = read_text(hwnd, region, wait_seconds, accurate)
     elements = []
@@ -922,6 +994,14 @@ def see(hwnd, region=None, wait_seconds=0, mark=False, accurate=False, dom=False
     scrollables = [item for item in elements if item.get("scroll")]
     if scrollables:
         result["scrollables"] = scrollables[:5]
+    if text:
+        try:
+            document = read_document_cached(hwnd, region, digest, lambda: read_document(hwnd))
+        except ReadTimeout:
+            document = None
+            result["document_timeout"] = True
+        if document:
+            result["document"] = document
     if dom:
         result["dom"] = True
         if dom_fallback:
@@ -1123,6 +1203,14 @@ def render_tree(result):
     if result.get("best") is not None:
         best = result["best"]
         rows.append(f'best: #{best.get("id", "?")} at {tuple(best.get("center") or [])}')
+    document = result.get("document")
+    if document:
+        suffix = " (truncated)" if document.get("truncated") else ""
+        rows.append(f'--- document: {document.get("role")} "{document.get("name", "")}" '
+                    f'chars={document.get("chars")}{suffix} ---')
+        rows.append((document.get("text") or "").rstrip())
+    if result.get("document_timeout"):
+        rows.append("note: 文档全文读取超时")
     if result.get("skipped_ocr"):
         rows.append("note: 控件树直接命中，未跑 OCR")
     if result.get("dom_fallback"):
@@ -1296,7 +1384,7 @@ def handle(command):
         return see(
             int(args["hwnd"]), args.get("region"), wait,
             bool(args.get("mark")), bool(args.get("accurate")), bool(args.get("dom")),
-            args.get("max_width"),
+            args.get("max_width"), bool(args.get("text")),
         )
     if action == "find":
         return find(
@@ -1525,6 +1613,27 @@ def selftest():
     again = read_dom_cached(9, "d1", lambda: (_ for _ in ()).throw(AssertionError("不应重读")))
     assert again["rows"][0]["name"] == "页面" and again["region"] == [1, 2, 3, 4], again
     print("PASS: tree/dom caches reuse unchanged frames and hand out copies")
+
+    # 文档全文：有 TextPattern 取出文本，无模式时安全返回 None
+    class _Range:
+        def __init__(self, text):
+            self.text = text
+        def GetText(self, limit):
+            return self.text[:limit]
+
+    class _FakeDocument:
+        def GetTextPattern(self):
+            return type("P", (), {"DocumentRange": _Range("第一段\n第二段")})()
+
+    assert _pattern_text(_FakeDocument(), 100) == "第一段\n第二段"
+    assert _pattern_text(_FakeDocument(), 4) == "第一段\n第"  # 多读 1 字，由调用方判 truncated
+    assert _pattern_text(object(), 10) is None
+    document_cache.clear()
+    first = read_document_cached(5, None, "d1", lambda: {"text": "正文", "chars": 2})
+    first["text"] = "改坏的"
+    second = read_document_cached(5, None, "d1", lambda: (_ for _ in ()).throw(AssertionError("不应重读")))
+    assert second["text"] == "正文", second
+    print("PASS: TextPattern extraction reads full text and caches by frame digest")
     return 0
 
 

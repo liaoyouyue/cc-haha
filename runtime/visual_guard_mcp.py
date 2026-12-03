@@ -77,6 +77,13 @@ TOOLS = [
                     "type": "integer", "minimum": 200, "maximum": 4096,
                     "description": "mark 返回图的最大宽度，超过则等比缩小（坐标仍是原图坐标）",
                 },
+                "text": {
+                    "type": "boolean",
+                    "description": (
+                        "读取文档/编辑框全文（TextPattern）：屏外、虚拟化内容一次拿全，"
+                        "不用滚动 + OCR；返回 document 字段（role/name/text/chars/truncated，上限 2 万字）"
+                    ),
+                },
             },
             "additionalProperties": False,
         },
@@ -166,7 +173,7 @@ def call_tool(name, args):
         sight = worker.see(
             resolve_target(args.get("target")), args.get("region"), 0,
             bool(args.get("mark")), bool(args.get("accurate")), bool(args.get("dom")),
-            args.get("max_width"),
+            args.get("max_width"), bool(args.get("text")),
         )
         sight["lines"] = sight["lines"][:MAX_LINES]
         png = sight.pop("image_png_base64", None)
@@ -201,7 +208,7 @@ def handle(request):
         return {
             "protocolVersion": PROTOCOL_VERSION,
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "real-eye", "version": "1.2.0"},
+            "serverInfo": {"name": "real-eye", "version": "1.3.0"},
         }
     if method == "tools/list":
         return {"tools": TOOLS}
