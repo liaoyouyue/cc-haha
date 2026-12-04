@@ -1071,7 +1071,11 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       setOpen(true)
       return
     }
-    // Magpie's catalog changes in Magpie; read it again (the server caches it briefly).
+    // Re-sync external provider changes (e.g. Magpie Connect/Disconnect) and
+    // refresh Magpie's catalog (the server caches it briefly).
+    if (useProviderStore.getState().hasLoadedProviders) {
+      void useProviderStore.getState().syncExternalChanges?.()
+    }
     if (useProviderStore.getState().providers.some(isMagpieProvider)) {
       void useMagpieStore.getState().refresh()
     }
