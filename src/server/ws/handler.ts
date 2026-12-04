@@ -6438,30 +6438,39 @@ async function resolveRuntimeEffort(
   modelId: string,
   effort: string,
 ): Promise<{ valid: boolean; effort?: string }> {
+  // The composer keeps its effort across model switches, so a model that lacks
+  // the tier must not reject the message the user already typed. Clamp to the
+  // model's default/first supported level instead of failing the send.
   if (isGrokOfficialProviderId(providerId)) {
-    const { supportedEfforts } = await getGrokReasoningEfforts(modelId)
-    return supportedEfforts.includes(effort)
-      ? { valid: true, effort }
-      : { valid: false }
+    const { supportedEfforts, defaultEffort } = await getGrokReasoningEfforts(modelId)
+    if (supportedEfforts.includes(effort)) return { valid: true, effort }
+    const fallback = defaultEffort ?? supportedEfforts[0]
+    return { valid: true, ...(fallback ? { effort: fallback } : {}) }
   }
   if (providerId === null || providerId === undefined) {
-    return VALID_CLAUDE_EFFORT_LEVELS.has(effort)
+    return VALID_CLAUDE_EFFORT_LEVELS.has(effort) || effort === 'auto'
       ? { valid: true, effort }
-      : { valid: false }
+      : { valid: true }
   }
   if (isOpenAIOfficialProviderId(providerId)) {
     if (!isOpenAIReasoningEffort(effort)) {
-      return { valid: false }
+      return { valid: true }
     }
 
     const catalog = await getDesktopOpenAICodexModelCatalog()
     const model = getOpenAIModelCatalogEntry(modelId, catalog)
-    return !model || model.supportedReasoningEfforts.includes(effort)
-      ? { valid: true, effort }
-      : { valid: false }
+    if (!model || model.supportedReasoningEfforts.includes(effort)) {
+      return { valid: true, effort }
+    }
+    return {
+      valid: true,
+      effort: model.defaultReasoningEffort ?? model.supportedReasoningEfforts[0],
+    }
   }
 
-  if (!isModelReasoningEffort(effort)) return { valid: false }
+  if (!isModelReasoningEffort(effort)) {
+    return { valid: true }
+  }
   const provider = await providerService.getProvider(providerId).catch(() => null)
   if (!provider) return { valid: false }
   const providerKind = getPresetReasoningProviderKind(provider.presetId)
@@ -6476,9 +6485,6 @@ async function resolveRuntimeEffort(
     ),
     providerKind,
   )
-  if (providerKind === 'zhipu_standard_api' && !normalizedEffort) {
-    return { valid: false }
-  }
   return {
     valid: true,
     ...(normalizedEffort ? { effort: normalizedEffort } : {}),
