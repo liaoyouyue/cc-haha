@@ -108,7 +108,7 @@ import { AgentTeamChip } from '@/components/chat/AgentTeamChip'
 import { ComputerUseEnableDialog } from '@/components/computer-use/ComputerUseEnableDialog'
 import { BrowserUseEnableDialog, BrowserUseTargetPill } from '@/components/browser-use/BrowserUseEnableDialog'
 import { AgentTeamsCostDialog } from '@/components/agentTeams/AgentTeamsCostDialog'
-import { withAgentTeamPresetRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
+import { withAgentTeamPresetRequest, withAgentTeamRosterRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
 import { AgentTeamPresetDialog } from '@/components/chat/AgentTeamPresetDialog'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { executeFastSlashCommand } from '@/lib/fastModeCommand'
@@ -1058,7 +1058,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
       ? withBrowserUseRequest(serializedText, capabilityMenu.browserUse.preferredTarget)
       : serializedText
     const contentForModel = sendAsTeam
-      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : withAgentTeamPresetRequest(capabilityMenu.agentTeamPreset, contentWithBrowser))
+      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : (capabilityMenu.agentTeamRoster.length > 0 ? withAgentTeamRosterRequest(capabilityMenu.agentTeamRoster, contentWithBrowser) : withAgentTeamPresetRequest(capabilityMenu.agentTeamPreset, contentWithBrowser)))
       : contentWithBrowser
     // The local server drops a frame over its input budget by closing the
     // socket, and the client would only reconnect: the first turn, with its

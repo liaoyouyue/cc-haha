@@ -1,8 +1,11 @@
-import { Bug, SearchCheck, Users, Shuffle } from 'lucide-react'
+import { useState } from 'react'
+import { Bug, Plus, SearchCheck, Users, Shuffle, X } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useTranslation } from '@/i18n'
 import { ActionDialog } from '@/components/ui/ActionDialog'
-import type { AgentTeamPresetKey } from '@/lib/agentTeamRequest'
+import { ModelSelector } from '@/components/controls/ModelSelector'
+import type { AgentTeamPresetKey, AgentTeamRosterEntry } from '@/lib/agentTeamRequest'
+import type { RuntimeSelection } from '@/types/runtime'
 
 type Formation = {
   key: AgentTeamPresetKey | null
@@ -18,33 +21,61 @@ const FORMATIONS: Formation[] = [
   { key: 'custom', icon: Shuffle, labelKey: 'agentTeams.preset.custom', descKey: 'agentTeams.preset.customDesc' },
 ]
 
+const ROLE_OPTIONS = ['team-lead', 'team-implementer', 'team-debugger', 'team-reviewer'] as const
+
+type Draft = { role: string, runtime: RuntimeSelection | undefined }
+
 /**
- * "Staff first, then task": picking a formation arms Agent Team with a fixed
- * roster instruction, so the next message plans that team directly instead of
- * the model inventing one. Shown instead of the plain cost notice when arming
- * from the composer's + menu.
+ * 拉人组队: pick a ready-made formation, or hand-pick teammates (each with its
+ * own provider/model). Picking anything arms Agent Team so the user's next
+ * message is the task — no separate plan-card editing step.
  */
 export function AgentTeamPresetDialog({
   open,
   onPick,
+  onPickRoster,
   onClose,
 }: {
   open: boolean
   onPick: (key: AgentTeamPresetKey | null) => void
+  onPickRoster: (roster: AgentTeamRosterEntry[]) => void
   onClose: () => void
 }) {
   const t = useTranslation()
+  const [draft, setDraft] = useState<Draft[]>([{ role: 'team-lead', runtime: undefined }])
+
+  const addRow = () => {
+    const used = new Set(draft.map(row => row.role))
+    const next = ROLE_OPTIONS.find(role => !used.has(role)) ?? 'team-implementer'
+    setDraft(current => [...current, { role: next, runtime: undefined }])
+  }
+  const removeRow = (index: number) => {
+    setDraft(current => current.filter((_, i) => i !== index))
+  }
+  const setRole = (index: number, role: string) => {
+    setDraft(current => current.map((row, i) => (i === index ? { ...row, role } : row)))
+  }
+  const setRuntime = (index: number, runtime: RuntimeSelection) => {
+    setDraft(current => current.map((row, i) => (i === index ? { ...row, runtime } : row)))
+  }
+
+  const confirmRoster = () => {
+    onPickRoster(draft.map(row => ({ role: row.role, ...(row.runtime ? { model: row.runtime.modelId } : {}) })))
+    setDraft([{ role: 'team-lead', runtime: undefined }])
+  }
+
   return (
     <ActionDialog
       open={open}
       onClose={onClose}
       title={t('agentTeams.preset.title')}
-      width={480}
+      width={560}
       body={(
-        <div className="space-y-2">
+        <div className="space-y-4">
           <p className="text-[12px] leading-[1.55] text-[var(--color-text-tertiary)]">
             {t('agentTeams.preset.hint')}
           </p>
+
           <div className="grid grid-cols-2 gap-2">
             {FORMATIONS.map(({ key, icon: Icon, labelKey, descKey }) => (
               <button
@@ -64,10 +95,69 @@ export function AgentTeamPresetDialog({
               </button>
             ))}
           </div>
+
+          <div className="border-t border-[var(--color-border)] pt-3">
+            <div className="flex items-center justify-between">
+              <h4 className="text-[12px] font-semibold text-[var(--color-text-secondary)]">
+                {t('agentTeams.preset.pickMembers')}
+              </h4>
+              <button
+                type="button"
+                data-testid="agent-team-roster-add"
+                onClick={addRow}
+                className="inline-flex items-center gap-1 rounded-[var(--radius-control)] border border-[var(--color-border)] px-2 py-1 text-[11px] font-medium text-[var(--color-text-secondary)] outline-none transition-colors hover:bg-[var(--color-surface-hover)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+              >
+                <Plus size={12} strokeWidth={1.75} aria-hidden="true" />
+                {t('agentTeams.preset.addMember')}
+              </button>
+            </div>
+
+            <div className="mt-2 space-y-2">
+              {draft.map((row, index) => (
+                <div key={index} className="flex min-w-0 items-center gap-1.5" data-testid={`agent-team-roster-row-${index}`}>
+                  <select
+                    aria-label={t('agentTeams.preset.role')}
+                    value={row.role}
+                    onChange={(event) => setRole(index, event.target.value)}
+                    className="h-8 shrink-0 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[11px] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-focus)]"
+                  >
+                    {ROLE_OPTIONS.map(role => (
+                      <option key={role} value={role}>{role}</option>
+                    ))}
+                  </select>
+                  <div className="min-w-0 flex-1">
+                    <ModelSelector
+                      appearance="field"
+                      fluid
+                      ariaLabel={`${row.role} · ${t('teamPlan.model')}`}
+                      runtimeSelection={row.runtime}
+                      onRuntimeSelectionChange={(runtime) => setRuntime(index, runtime)}
+                    />
+                  </div>
+                  {draft.length > 1 ? (
+                    <button
+                      type="button"
+                      aria-label={t('agentTeams.preset.removeMember')}
+                      onClick={() => removeRow(index)}
+                      className="shrink-0 rounded-[var(--radius-xs)] p-1 text-[var(--color-text-tertiary)] outline-none hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+                    >
+                      <X size={12} strokeWidth={1.75} aria-hidden="true" />
+                    </button>
+                  ) : null}
+                </div>
+              ))}
+            </div>
+          </div>
         </div>
       )}
       actions={[
         { label: t('common.cancel'), onClick: onClose, variant: 'secondary' },
+        {
+          label: t('agentTeams.preset.startGroup'),
+          onClick: confirmRoster,
+          variant: 'primary',
+          disabled: draft.length === 0,
+        },
       ]}
     />
   )

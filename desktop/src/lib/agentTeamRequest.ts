@@ -60,6 +60,28 @@ export function withAgentTeamPresetRequest(key: AgentTeamPresetKey | null, conte
   return content ? `${block}\n\n${content}` : block
 }
 
+/** One hand-picked teammate: a role the model must staff, optionally on a chosen model. */
+export type AgentTeamRosterEntry = {
+  role: string
+  model?: string
+}
+
+/**
+ * Hand-picked roster: "spawn exactly these people". The instruction names the
+ * roster so the plan card comes pre-staffed; the message after the block is
+ * the task, same as a group chat's first line.
+ */
+export function withAgentTeamRosterRequest(roster: AgentTeamRosterEntry[], content: string): string {
+  const people = roster
+    .map(entry => (entry.model ? `${entry.role} (model: ${entry.model})` : entry.role))
+    .join(', ')
+  const instruction = roster.length > 0
+    ? `Use an Agent Team with exactly this roster: ${people}. Do not add or drop members; split the goal below into tasks for them.`
+    : AGENT_TEAM_REQUEST_INSTRUCTION
+  const block = `${OPEN_TAG}\n${instruction}\n${CLOSE_TAG}`
+  return content ? `${block}\n\n${content}` : block
+}
+
 export function isAntigravitySwarmRequest(text: string): boolean {
   return LEADING_SWARM_COMMAND.test(text.trim())
 }

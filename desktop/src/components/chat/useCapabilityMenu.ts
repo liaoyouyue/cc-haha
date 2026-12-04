@@ -17,7 +17,7 @@ import { MARKET_TAB_ID, SETTINGS_TAB_ID, useTabStore } from '@/stores/tabStore'
 import { useUIStore } from '@/stores/uiStore'
 import type { ConnectorDto } from '@/types/connector'
 import type { ComposerReferenceCandidate } from '@/types/composerReference'
-import type { AgentTeamPresetKey } from '@/lib/agentTeamRequest'
+import type { AgentTeamPresetKey, AgentTeamRosterEntry } from '@/lib/agentTeamRequest'
 import type { NormalizedSkill } from '@/types/market'
 import type { WorkflowDefinition } from '@/types/workflow'
 import type { AgentProfile } from '@/types/session'
@@ -165,10 +165,17 @@ export function useCapabilityMenu(options: {
   agentTeamArmed: boolean
   /** Formation picked in the composer dialog; null = plain Agent Team. */
   agentTeamPreset: AgentTeamPresetKey | null
+  /** Hand-picked roster; takes precedence over the preset instruction. */
+  agentTeamRoster: AgentTeamRosterEntry[]
   /** Opens the formation picker (or arms directly when dismissed once). */
   armAgentTeam(): void
   disarmAgentTeam(): void
-  agentTeamPresetDialog: { open: boolean, onPick: (key: AgentTeamPresetKey | null) => void, onClose: () => void }
+  agentTeamPresetDialog: {
+    open: boolean
+    onPick: (key: AgentTeamPresetKey | null) => void
+    onPickRoster: (roster: AgentTeamRosterEntry[]) => void
+    onClose: () => void
+  }
   agentTeamsNotice: AgentTeamsNotice
   computerUseConsent: ComputerUseConsent
   browserUseConsent: BrowserUseConsent
@@ -181,6 +188,7 @@ export function useCapabilityMenu(options: {
   const [recentSkillIds, setRecentSkillIds] = useState<string[]>([])
   const [armed, setArmed] = useState(false)
   const [agentTeamPreset, setAgentTeamPreset] = useState<AgentTeamPresetKey | null>(null)
+  const [agentTeamRoster, setAgentTeamRoster] = useState<AgentTeamRosterEntry[]>([])
   const [presetDialogOpen, setPresetDialogOpen] = useState(false)
   const [browserArmed, setBrowserArmed] = useState(false)
   const [consent, setConsent] = useState<{ open: boolean, loading: boolean }>({ open: false, loading: false })
@@ -440,14 +448,20 @@ export function useCapabilityMenu(options: {
     },
   }
 
-  // "Staff first, then task": the picker doubles as the cost notice's gate.
-  // Picking a formation arms the switch with that roster; dismissing the
-  // dialog arms nothing.
+  // 拉人组队: the picker doubles as the cost notice's gate. Picking a
+  // formation or a hand-picked roster arms the switch; dismissing arms nothing.
   const agentTeamPresetDialog = {
     open: presetDialogOpen,
     onPick: (key: AgentTeamPresetKey | null) => {
       setPresetDialogOpen(false)
       setAgentTeamPreset(key)
+      setAgentTeamRoster([])
+      setArmed(true)
+    },
+    onPickRoster: (roster: AgentTeamRosterEntry[]) => {
+      setPresetDialogOpen(false)
+      setAgentTeamPreset('custom')
+      setAgentTeamRoster(roster)
       setArmed(true)
     },
     onClose: () => setPresetDialogOpen(false),
@@ -523,10 +537,12 @@ export function useCapabilityMenu(options: {
     onAction,
     agentTeamArmed,
     agentTeamPreset,
+    agentTeamRoster,
     armAgentTeam: () => setPresetDialogOpen(true),
     disarmAgentTeam: () => {
       setArmed(false)
       setAgentTeamPreset(null)
+      setAgentTeamRoster([])
     },
     agentTeamPresetDialog,
     agentTeamsNotice,

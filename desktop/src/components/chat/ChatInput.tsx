@@ -65,7 +65,7 @@ import { AgentTeamChip } from './AgentTeamChip'
 import { ComputerUseEnableDialog } from '@/components/computer-use/ComputerUseEnableDialog'
 import { BrowserUseEnableDialog, BrowserUseTargetPill } from '@/components/browser-use/BrowserUseEnableDialog'
 import { AgentTeamsCostDialog } from '@/components/agentTeams/AgentTeamsCostDialog'
-import { withAgentTeamPresetRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
+import { withAgentTeamPresetRequest, withAgentTeamRosterRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
 import { AgentTeamPresetDialog } from './AgentTeamPresetDialog'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { recordRecentSkills } from '@/lib/recentSkills'
@@ -1269,7 +1269,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
       ? withBrowserUseRequest(joinedContent, capabilityMenu.browserUse.preferredTarget)
       : joinedContent
     const contentForModel = sendAsTeam
-      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : withAgentTeamPresetRequest(capabilityMenu.agentTeamPreset, contentWithBrowser))
+      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : (capabilityMenu.agentTeamRoster.length > 0 ? withAgentTeamRosterRequest(capabilityMenu.agentTeamRoster, contentWithBrowser) : withAgentTeamPresetRequest(capabilityMenu.agentTeamPreset, contentWithBrowser)))
       : contentWithBrowser
     const displayContent = text || (
       workspaceReferences.length > 0
