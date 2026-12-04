@@ -3362,6 +3362,7 @@ export const jp: Record<TranslationKey, string> = {
   'chat.capabilities.agentsDescription': '指定した Agent でタスクを実行',
   'chat.capabilities.manageAgents': 'Agent を管理',
   'chat.capabilities.teams': 'エージェントチーム',
+  'chat.capabilities.teamsCount': '{count} 人編成済み',
   'chat.capabilities.teamsDescription': '複数の Agent でひとつの目標に協働',
   'chat.capabilities.computerUse': 'コンピューター操作',
   'chat.capabilities.computerUseDescription': 'このコンピュータ上のアプリを操作',

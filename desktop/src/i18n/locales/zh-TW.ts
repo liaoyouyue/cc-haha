@@ -3361,6 +3361,7 @@ export const zh: Record<TranslationKey, string> = {
   'chat.capabilities.agentsDescription': '用指定的 Agent 執行任務',
   'chat.capabilities.manageAgents': '管理 Agent',
   'chat.capabilities.teams': '智慧體團隊',
+  'chat.capabilities.teamsCount': '已拉 {count} 人',
   'chat.capabilities.teamsDescription': '讓多個 Agent 協作完成一個目標',
   'chat.capabilities.computerUse': '操作電腦',
   'chat.capabilities.computerUseDescription': '讓 Claude 操作本機應用',

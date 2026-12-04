@@ -3067,7 +3067,8 @@ describe('ChatInput file mentions', () => {
     // Dialog closes and the composer shows the team chip.
     expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     const chip = await screen.findByTestId('agent-team-chip')
-    expect(chip).toHaveTextContent('Agent Teams')
+    // A hand-picked roster shows the count, not the generic label.
+    expect(chip).toHaveTextContent('1 teammates ready')
 
     fireEvent.keyDown(getComposerElement(), { key: 'Enter' })
     expect(mocks.wsSend).toHaveBeenCalledWith(sessionId, {

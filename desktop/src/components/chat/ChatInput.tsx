@@ -2194,7 +2194,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
               className="flex flex-wrap items-center gap-1.5 pt-1.5"
             >
               {capabilityMenu.agentTeamArmed ? (
-                <AgentTeamChip touch onRemove={capabilityMenu.disarmAgentTeam} />
+                <AgentTeamChip touch roster={capabilityMenu.agentTeamRoster} onRemove={capabilityMenu.disarmAgentTeam} />
               ) : null}
               {capabilityMenu.browserUse.armed ? (
                 <BrowserUseTargetPill
@@ -2274,7 +2274,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
                   </div>
 
                   {!isMobileComposer && capabilityMenu.agentTeamArmed && !isMemberSession ? (
-                    <AgentTeamChip onRemove={capabilityMenu.disarmAgentTeam} />
+                    <AgentTeamChip roster={capabilityMenu.agentTeamRoster} onRemove={capabilityMenu.disarmAgentTeam} />
                   ) : null}
 
                   {!isMobileComposer && capabilityMenu.browserUse.armed && !isMemberSession ? (

@@ -3361,6 +3361,7 @@ Row 9, all 8 cells: continuing from straight down, turning left through lower-le
   'chat.capabilities.agentsDescription': 'Run a task with a chosen agent',
   'chat.capabilities.manageAgents': 'Manage agents',
   'chat.capabilities.teams': 'Agent Teams',
+  'chat.capabilities.teamsCount': '{count} teammates ready',
   'chat.capabilities.teamsDescription': 'Coordinate multiple agents on one goal',
   'chat.capabilities.computerUse': 'Computer use',
   'chat.capabilities.computerUseDescription': 'Let Claude operate apps on this computer',

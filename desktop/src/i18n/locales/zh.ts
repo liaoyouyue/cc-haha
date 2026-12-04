@@ -3359,6 +3359,7 @@ export const zh: Record<TranslationKey, string> = {
   'chat.capabilities.agentsDescription': '用指定的 Agent 执行任务',
   'chat.capabilities.manageAgents': '管理 Agent',
   'chat.capabilities.teams': '智能体团队',
+  'chat.capabilities.teamsCount': '已拉 {count} 人',
   'chat.capabilities.teamsDescription': '让多个 Agent 协作完成一个目标',
   'chat.capabilities.computerUse': '操作电脑',
   'chat.capabilities.computerUseDescription': '让 Claude 操作本机应用',

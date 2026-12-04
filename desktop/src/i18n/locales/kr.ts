@@ -3364,6 +3364,7 @@ export const kr: Record<TranslationKey, string> = {
   'chat.capabilities.agentsDescription': '지정한 Agent로 작업 실행',
   'chat.capabilities.manageAgents': 'Agent 관리',
   'chat.capabilities.teams': '에이전트 팀',
+  'chat.capabilities.teamsCount': '{count}명 준비됨',
   'chat.capabilities.teamsDescription': '여러 Agent가 하나의 목표에 협업',
   'chat.capabilities.computerUse': '컴퓨터 조작',
   'chat.capabilities.computerUseDescription': '이 컴퓨터의 앱을 Claude가 조작',
