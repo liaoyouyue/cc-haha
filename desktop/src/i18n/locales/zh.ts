@@ -4071,6 +4071,7 @@ export const zh: Record<TranslationKey, string> = {
   'agentTeams.replay.speed': '回放速度',
   'agentTeams.replay.timeline': '回放时间轴 · 点击跳转',
   'agentTeams.canvas.formation': '1 · 编队 — 队长居中，成员在下',
+  'agentTeams.canvas.title': '队形',
   'agentTeams.canvas.tasks': '2 · 共享任务列表 — 按依赖分层，左 → 右',
   'agentTeams.canvas.laneRoot': '无依赖 · 可立即领',
   'agentTeams.canvas.laneDepth': '第 {layer} 层',

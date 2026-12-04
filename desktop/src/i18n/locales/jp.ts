@@ -4074,6 +4074,7 @@ export const jp: Record<TranslationKey, string> = {
   'agentTeams.replay.speed': '再生速度',
   'agentTeams.replay.timeline': 'リプレイタイムライン · クリックで移動',
   'agentTeams.canvas.formation': '1 · 編成 — リードを中央、メンバーを下に配置',
+  'agentTeams.canvas.title': '編成',
   'agentTeams.canvas.tasks': '2 · 共有タスクリスト — 依存レイヤーを左 → 右へ',
   'agentTeams.canvas.laneRoot': '依存なし · 取得可能',
   'agentTeams.canvas.laneDepth': '第 {layer} 層',

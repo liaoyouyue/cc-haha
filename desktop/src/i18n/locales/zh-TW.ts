@@ -4073,6 +4073,7 @@ export const zh: Record<TranslationKey, string> = {
   'agentTeams.replay.speed': '回放速度',
   'agentTeams.replay.timeline': '回放時間軸 · 點擊跳轉',
   'agentTeams.canvas.formation': '1 · 編隊 — 隊長置中，成員在下',
+  'agentTeams.canvas.title': '隊形',
   'agentTeams.canvas.tasks': '2 · 共享任務列表 — 依相依層級，左 → 右',
   'agentTeams.canvas.laneRoot': '無相依 · 可立即領取',
   'agentTeams.canvas.laneDepth': '第 {layer} 層',

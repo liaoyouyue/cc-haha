@@ -154,7 +154,8 @@ describe('AgentTeamsWorkbench', () => {
     expect(screen.queryByTestId('agent-teams-replay-controls')).toBeNull()
     expect(screen.queryByRole('slider', { name: 'Replay timeline · click to seek' })).toBeNull()
     expect(screen.queryByRole('button', { name: /^(Play|Pause|Replay)$/ })).toBeNull()
-    expect(screen.getByTestId('agent-teams-communication-rail').className).toContain('w-14')
+    expect(screen.getByTestId('agent-teams-communication-pane')).toBeTruthy()
+    expect(screen.getByTestId('agent-teams-office-viewport').className).toContain('w-[400px]')
     expect(screen.getByTestId('agent-teams-canvas-task-2').getAttribute('data-state')).toBe('completed')
     expect(screen.getByTestId('agent-teams-canvas-task-3').getAttribute('data-state')).toBe('running')
 
@@ -342,7 +343,7 @@ describe('AgentTeamsWorkbench', () => {
     expect(useTabStore.getState().activeTabId).toBeNull()
     expect(reviewer.getAttribute('aria-pressed')).toBe('true')
     expect(screen.getByTestId('agent-teams-member-inspector')).toBeTruthy()
-    expect(screen.getByTestId('agent-teams-communication-pane').className).toContain('w-[400px]')
+    expect(screen.getByTestId('agent-teams-office-viewport').className).toContain('w-[400px]')
 
     fireEvent.click(screen.getByRole('button', { name: 'View reviewer execution' }))
     expect(useTabStore.getState().activeTabId).toBe('team-member:reviewer@visual-team')
@@ -364,7 +365,9 @@ describe('AgentTeamsWorkbench', () => {
     expect(screen.getByTestId('agent-teams-member-inspector')).toBeTruthy()
     fireEvent.click(reviewer)
     expect(screen.queryByTestId('agent-teams-member-inspector')).toBeNull()
-    expect(screen.getByTestId('agent-teams-communication-rail')).toBeTruthy()
+    // Back to the default chat view; the canvas side rail stays put.
+    expect(screen.getByTestId('agent-teams-communication-pane')).toBeTruthy()
+    expect(screen.getByTestId('agent-teams-office-viewport')).toBeTruthy()
   })
 
   it('returns to the real lead session instead of creating a synthetic lead member run', async () => {
@@ -493,19 +496,19 @@ describe('AgentTeamsWorkbench', () => {
     })
     render(<AgentTeamsWorkbench sessionId="lead-session" />)
 
-    const rail = screen.getByTestId('agent-teams-communication-rail')
-    expect(rail.className).toContain('w-14')
-    expect(screen.queryByTestId('agent-teams-communication-pane')).toBeNull()
-
-    fireEvent.click(rail)
-    const pane = screen.getByTestId('agent-teams-communication-pane')
-    expect(pane.className).toContain('w-[400px]')
+    // Chat-first layout: the feed is already the main pane on open.
+    expect(screen.getByTestId('agent-teams-communication-pane')).toBeTruthy()
     expect(screen.getByTestId('agent-teams-communication').className).toContain('h-full')
-    expect(screen.queryByTestId('agent-teams-communication-rail')).toBeNull()
+    expect(screen.getByTestId('agent-teams-office-viewport')).toBeTruthy()
 
-    fireEvent.click(screen.getByRole('button', { name: 'Close communication panel' }))
+    // The side rail collapses the chat back to a full-width canvas.
+    fireEvent.click(screen.getByTestId('agent-teams-communication-rail'))
     expect(screen.queryByTestId('agent-teams-communication-pane')).toBeNull()
     expect(screen.getByTestId('agent-teams-communication-rail')).toBeTruthy()
+
+    // And back to chat.
+    fireEvent.click(screen.getByTestId('agent-teams-communication-rail'))
+    expect(screen.getByTestId('agent-teams-communication-pane')).toBeTruthy()
   })
 
   it('lights the dependency chain while a task-linked communication row is hovered', async () => {
@@ -517,7 +520,7 @@ describe('AgentTeamsWorkbench', () => {
     })
     render(<AgentTeamsWorkbench sessionId="lead-session" />)
 
-    fireEvent.click(screen.getByTestId('agent-teams-communication-rail'))
+    // Chat is open by default; hover the row directly.
     const row = screen.getByTestId('agent-teams-message-message-v1')
     fireEvent.mouseEnter(row)
     expect(screen.getByTestId('agent-teams-canvas-task-1').getAttribute('data-chain-active')).toBe('true')
@@ -525,8 +528,10 @@ describe('AgentTeamsWorkbench', () => {
     fireEvent.mouseLeave(row)
     expect(screen.getByTestId('agent-teams-canvas-task-2').getAttribute('data-chain-active')).toBe('false')
     fireEvent.mouseEnter(row)
-    fireEvent.click(screen.getByRole('button', { name: 'Close communication panel' }))
+    // Collapsing chat to full-width canvas clears the hover chain.
+    fireEvent.click(screen.getByTestId('agent-teams-communication-rail'))
     expect(screen.getByTestId('agent-teams-canvas-task-2').getAttribute('data-chain-active')).toBe('false')
+    expect(screen.getByTestId('agent-teams-communication-rail')).toBeTruthy()
   })
 
   it('animates every message in a CLI polling batch in arrival order', async () => {
@@ -624,7 +629,8 @@ describe('AgentTeamsWorkbench', () => {
         <AgentTeamsWorkbench sessionId="lead-session" />
         <FindInPageModal open onClose={() => {}} />
       </>)
-      fireEvent.click(screen.getByTestId('agent-teams-communication-rail'))
+      // Chat is open by default, but progressive reveal keeps the oldest page
+      // unmounted until search pulls it in.
       expect(screen.queryByTestId('agent-teams-message-m-0')).toBeNull()
 
       fireEvent.change(screen.getByPlaceholderText('Find'), { target: { value: 'zebra migration' } })

@@ -153,7 +153,9 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
     return map
   }, [timeline, memberTaskAnchorsByMemberSession])
 
-  const [communicationOpen, setCommunicationOpen] = useState(false)
+  // Chat is the main view: the feed fills the workbench by default, the
+  // canvas drops to a collapsible side rail instead.
+  const [communicationOpen, setCommunicationOpen] = useState(true)
   const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null)
   const [selectedTask, setSelectedTask] = useState<TeamWorkbenchTask | null>(null)
   const [replaySpeed, setReplaySpeed] = useState<(typeof REPLAY_SPEEDS)[number]>(1)
@@ -342,7 +344,9 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
   }
   const selectMember = (member: TeamMember) => {
     if (communicationOpen && selectedMemberId === member.agentId) {
-      closeCommunication()
+      // Deselect back to the chat feed; the chat pane itself stays open.
+      setSelectedMemberId(null)
+      setFeedFocusedTaskId(null)
       return
     }
     setFeedFocusedTaskId(null)
@@ -575,63 +579,91 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
       <AgentTeamsRuntimeControls team={snapshot.team} readOnly={!followingLive || timeline?.source === 'archive' || timeline?.source === 'transcript'} />
 
       <div className="relative flex min-h-0 flex-1">
-        <div
-          data-testid="agent-teams-office-viewport"
-          className="min-h-0 min-w-0 flex-1 overflow-auto bg-[var(--color-surface)]"
-        >
-          <AgentTeamsCanvas
-            snapshots={snapshots}
-            selectedIndex={selectedIndex}
-            snapshot={snapshot}
-            previousSnapshot={previousSnapshot}
-            leadIsStreaming={leadIsStreaming}
-            activeMessageId={activeMessageId}
-            focusedTaskId={feedFocusedTaskId}
-            taskStartTimes={taskStartTimes}
-            selectedMemberId={selectedMemberId}
-            onSelectMember={(member) => selectMember(member)}
-            onSelectTask={setSelectedTask}
-          />
-        </div>
-
         {communicationOpen ? (
-          <aside
-            data-testid="agent-teams-communication-pane"
-            className="h-full w-[400px] shrink-0 border-l border-[var(--color-border)] bg-[var(--color-surface-container-lowest)]"
-          >
-            {selectedMember ? (
-              <AgentTeamsMemberInspector
-                snapshots={snapshots}
-                selectedIndex={selectedIndex}
-                snapshot={snapshot}
-                member={selectedMember}
-                isLead={selectedMemberIsLead}
-                leadIsStreaming={leadIsStreaming}
-                now={followingLive ? now : undefined}
-                onBack={() => setSelectedMemberId(null)}
-                onClose={closeCommunication}
-                onOpenExecution={openSelectedExecution}
-              />
-            ) : (
-              <div className="relative h-full min-h-0">
+          <>
+            <div
+              data-testid="agent-teams-communication-pane"
+              className="relative h-full min-h-0 min-w-0 flex-1"
+            >
+              {selectedMember ? (
+                <AgentTeamsMemberInspector
+                  snapshots={snapshots}
+                  selectedIndex={selectedIndex}
+                  snapshot={snapshot}
+                  member={selectedMember}
+                  isLead={selectedMemberIsLead}
+                  leadIsStreaming={leadIsStreaming}
+                  now={followingLive ? now : undefined}
+                  onBack={() => setSelectedMemberId(null)}
+                  onClose={closeCommunication}
+                  onOpenExecution={openSelectedExecution}
+                />
+              ) : (
                 <AgentTeamsCommunicationFeed
                   snapshot={snapshot}
                   fill
                   onFocusTask={setFeedFocusedTaskId}
                 />
-                <div className="absolute right-3 top-2.5 z-[var(--z-raised)]">
-                  <IconButton
-                    icon={<ChevronRight strokeWidth={1.75} aria-hidden="true" />}
-                    label={t('agentTeams.communication.close')}
-                    size="sm"
-                    tone="muted"
-                    bordered
-                    onClick={closeCommunication}
-                  />
-                </div>
-              </div>
-            )}
-          </aside>
+              )}
+            </div>
+            <aside
+              data-testid="agent-teams-office-viewport"
+              className="h-full w-[400px] shrink-0 overflow-auto border-l border-[var(--color-border)] bg-[var(--color-surface)]"
+            >
+              <AgentTeamsCanvas
+                snapshots={snapshots}
+                selectedIndex={selectedIndex}
+                snapshot={snapshot}
+                previousSnapshot={previousSnapshot}
+                leadIsStreaming={leadIsStreaming}
+                activeMessageId={activeMessageId}
+                focusedTaskId={feedFocusedTaskId}
+                taskStartTimes={taskStartTimes}
+                selectedMemberId={selectedMemberId}
+                onSelectMember={(member) => selectMember(member)}
+                onSelectTask={setSelectedTask}
+              />
+            </aside>
+          </>
+        ) : (
+          <div
+            data-testid="agent-teams-office-viewport"
+            className="min-h-0 min-w-0 flex-1 overflow-auto bg-[var(--color-surface)]"
+          >
+            <AgentTeamsCanvas
+              snapshots={snapshots}
+              selectedIndex={selectedIndex}
+              snapshot={snapshot}
+              previousSnapshot={previousSnapshot}
+              leadIsStreaming={leadIsStreaming}
+              activeMessageId={activeMessageId}
+              focusedTaskId={feedFocusedTaskId}
+              taskStartTimes={taskStartTimes}
+              selectedMemberId={selectedMemberId}
+              onSelectMember={(member) => selectMember(member)}
+              onSelectTask={setSelectedTask}
+            />
+          </div>
+        )}
+
+        {communicationOpen ? (
+          <button
+            type="button"
+            data-testid="agent-teams-communication-rail"
+            aria-label={t('agentTeams.communication.open')}
+            onClick={() => {
+              setFeedFocusedTaskId(null)
+              setCommunicationOpen(false)
+            }}
+            className="flex h-full w-14 shrink-0 flex-col items-center gap-3 border-l border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] py-3 outline-none transition-colors hover:bg-[var(--color-surface-container-low)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-border-focus)]"
+          >
+            <span className="v6c-raised flex h-[30px] w-[30px] items-center justify-center rounded-[var(--radius-control)] border border-[var(--color-border)] text-[var(--color-text-secondary)]">
+              <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
+            </span>
+            <span className="text-[11px] font-semibold text-[var(--color-text-secondary)] [writing-mode:vertical-rl]">
+              {t('agentTeams.canvas.title')}
+            </span>
+          </button>
         ) : (
           <button
             type="button"

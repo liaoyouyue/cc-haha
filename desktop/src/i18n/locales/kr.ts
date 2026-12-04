@@ -4076,6 +4076,7 @@ export const kr: Record<TranslationKey, string> = {
   'agentTeams.replay.speed': '재생 속도',
   'agentTeams.replay.timeline': '재생 타임라인 · 클릭하여 이동',
   'agentTeams.canvas.formation': '1 · 편성 — 리드는 중앙, 멤버는 아래',
+  'agentTeams.canvas.title': '편성',
   'agentTeams.canvas.tasks': '2 · 공유 작업 목록 — 의존성 계층, 왼쪽 → 오른쪽',
   'agentTeams.canvas.laneRoot': '의존성 없음 · 즉시 수령',
   'agentTeams.canvas.laneDepth': '{layer}단계',

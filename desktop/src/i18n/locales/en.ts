@@ -4073,6 +4073,7 @@ Row 9, all 8 cells: continuing from straight down, turning left through lower-le
   'agentTeams.replay.speed': 'Replay speed',
   'agentTeams.replay.timeline': 'Replay timeline · click to seek',
   'agentTeams.canvas.formation': '1 · Formation — lead centered, teammates below',
+  'agentTeams.canvas.title': 'Formation',
   'agentTeams.canvas.tasks': '2 · Shared task list — dependency layers, left → right',
   'agentTeams.canvas.laneRoot': 'No dependencies · ready',
   'agentTeams.canvas.laneDepth': 'Layer {layer}',
