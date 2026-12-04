@@ -4170,6 +4170,7 @@ Row 9, all 8 cells: continuing from straight down, turning left through lower-le
   'agentTeams.communication.send': 'Send message',
   'agentTeams.communication.mentionMembers': 'Team members',
   'agentTeams.communication.sendFailed': 'Could not deliver the message. Try again.',
+  'agentTeams.communication.openSession': 'Open session',
   'agentTeams.communication.taskAssignment': 'Assigned {task} {subject} to {name}',
   'agentTeams.communication.taskClaimed': '{name} claimed {task} {subject}',
   'agentTeams.communication.assignment': 'Assignments',

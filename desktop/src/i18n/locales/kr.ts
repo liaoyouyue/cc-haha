@@ -4173,6 +4173,7 @@ export const kr: Record<TranslationKey, string> = {
   'agentTeams.communication.send': '메시지 보내기',
   'agentTeams.communication.mentionMembers': '팀 멤버',
   'agentTeams.communication.sendFailed': '메시지를 전달하지 못했습니다. 다시 시도하세요.',
+  'agentTeams.communication.openSession': '세션 열기',
   'agentTeams.communication.taskAssignment': '{name}에게 {task} {subject} 할당',
   'agentTeams.communication.taskClaimed': '{name}이(가) {task} {subject} 수령',
   'agentTeams.communication.assignment': '할당',

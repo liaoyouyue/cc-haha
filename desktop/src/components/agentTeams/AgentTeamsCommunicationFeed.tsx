@@ -1,8 +1,9 @@
 import { memo, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowRight, ArrowUp, Megaphone, MessageSquare, Settings2 } from 'lucide-react'
+import { ArrowRight, ArrowUp, Megaphone, MessageSquare, Settings2, SquareArrowOutUpRight } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { IconButton } from '@/components/ui/IconButton'
 import { teamsApi } from '@/api/teams'
+import { useTeamStore } from '@/stores/teamStore'
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer'
 import { useTranslation, type TranslationKey } from '../../i18n'
 import type { TeamMember, TeamWorkbenchMessage, TeamWorkbenchSnapshot } from '../../types/team'
@@ -35,7 +36,8 @@ type ParsedMessageRow = {
 type VisibleFeedRow = ParsedMessageRow & { repeats: number }
 
 type MessageParticipant = {
-  member: TeamMember
+  /** A member actually on the team roster, or null for synthetic identities. */
+  member: TeamMember | null
   avatarKey: MemberAvatarKey
   accent: string
 }
@@ -46,9 +48,14 @@ function resolveParticipant(
   fallbackIndex: number,
 ): MessageParticipant {
   const { member, isLead } = resolveTeamMemberIdentity(snapshot.team, value)
+  // resolveTeamMemberIdentity synthesizes a placeholder for unknown names; only
+  // a member actually on the roster gets an "open session" button.
+  const rostered = snapshot.team.members.some(
+    (candidate) => candidate.agentId === member.agentId,
+  )
 
   return {
-    member,
+    member: rostered ? member : null,
     avatarKey: getMemberAvatarKey(member, isLead),
     accent: memberAccentColor(member.color, fallbackIndex),
   }
@@ -608,6 +615,11 @@ const FeedRow = memo(function FeedRow({
   const recipientParticipant = message.kind === 'direct'
     ? resolveParticipant(message.to, snapshot, 1)
     : null
+  const openMemberSession = useTeamStore((state) => state.openMemberSession)
+  const openMember = (participant: MessageParticipant) => {
+    if (!participant.member) return
+    openMemberSession(participant.member, snapshot.team, snapshot)
+  }
   const Icon = transportIcon(message.kind)
 
   return (
@@ -648,6 +660,8 @@ const FeedRow = memo(function FeedRow({
           name={message.from}
           nameTestId={`agent-teams-message-${message.id}-from`}
           avatarTestId={`agent-teams-message-${message.id}-from-avatar`}
+          onOpen={senderParticipant.member ? () => openMember(senderParticipant) : undefined}
+          t={t}
         />
         <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-[var(--color-text-tertiary)]" />
         {recipientParticipant ? (
@@ -656,6 +670,8 @@ const FeedRow = memo(function FeedRow({
             name={recipient}
             nameTestId={`agent-teams-message-${message.id}-to`}
             avatarTestId={`agent-teams-message-${message.id}-to-avatar`}
+            onOpen={recipientParticipant.member ? () => openMember(recipientParticipant) : undefined}
+            t={t}
           />
         ) : (
           <span
@@ -711,11 +727,16 @@ function ParticipantFigure({
   name,
   nameTestId,
   avatarTestId,
+  onOpen,
+  t,
 }: {
   participant: MessageParticipant
   name: string
   nameTestId: string
   avatarTestId: string
+  /** Present only for real team members: clicking jumps into their session. */
+  onOpen?: () => void
+  t: TranslationFn
 }) {
   return (
     <span className="inline-flex min-w-0 flex-1 items-center gap-1.5" title={name}>
@@ -742,6 +763,20 @@ function ParticipantFigure({
       >
         {name}
       </span>
+      {onOpen ? (
+        <button
+          type="button"
+          data-testid={`${nameTestId}-open`}
+          aria-label={t('agentTeams.communication.openSession')}
+          onClick={(event) => {
+            event.stopPropagation()
+            onOpen()
+          }}
+          className="inline-flex shrink-0 items-center justify-center rounded-[var(--radius-xs)] p-0.5 text-[var(--color-text-tertiary)] outline-none transition-[color,background-color] duration-150 hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+        >
+          <SquareArrowOutUpRight size={11} strokeWidth={1.75} aria-hidden="true" />
+        </button>
+      ) : null}
     </span>
   )
 }

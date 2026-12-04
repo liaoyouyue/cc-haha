@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getConversationFindController } from '../search/conversationFindBridge'
 import { FindInPageModal } from '../search/FindInPageModal'
 import { useSettingsStore } from '../../stores/settingsStore'
+import { useTeamStore } from '@/stores/teamStore'
 import type { TeamMember, TeamWorkbenchMessage, TeamWorkbenchSnapshot } from '../../types/team'
 import { AgentTeamsCommunicationFeed } from './AgentTeamsCommunicationFeed'
 import { formatWorkbenchMessageTime } from './agentTeamsModel'
@@ -550,6 +551,33 @@ describe('AgentTeamsCommunicationFeed', () => {
 
       view.unmount()
       expect(getConversationFindController()).toBeNull()
+    })
+  })
+
+  describe('member open buttons', () => {
+    it('opens the sender member session; unknown identities get no button', () => {
+      const openMemberSession = vi.fn()
+      const original = useTeamStore.getState().openMemberSession
+      useTeamStore.setState({ openMemberSession } as never)
+      try {
+        render(<AgentTeamsCommunicationFeed snapshot={snapshot([
+          message({ id: 'r1', from: 'builder', to: 'lead', recipients: ['lead'], text: 'report body' }),
+          message({ id: 'r2', from: 'outside-user', to: 'lead', recipients: ['lead'], text: 'not on roster' }),
+        ])} />)
+
+        // Rostered sender shows the button and calls openMemberSession with that member.
+        fireEvent.click(screen.getByTestId('agent-teams-message-r1-from-open'))
+        expect(openMemberSession).toHaveBeenCalledTimes(1)
+        const call = openMemberSession.mock.calls[0] as unknown as [{ agentId: string }, { name: string }]
+        expect(call[0].agentId).toBe('builder@team-a')
+        expect(call[1].name).toBe('team-a')
+        // team asserted via call[1]
+
+        // The unknown sender has no open button.
+        expect(screen.queryByTestId('agent-teams-message-r2-from-open')).toBeNull()
+      } finally {
+        useTeamStore.setState({ openMemberSession: original } as never)
+      }
     })
   })
 })

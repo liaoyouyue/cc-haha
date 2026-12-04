@@ -4168,6 +4168,7 @@ export const zh: Record<TranslationKey, string> = {
   'agentTeams.communication.send': '发送消息',
   'agentTeams.communication.mentionMembers': '团队成员',
   'agentTeams.communication.sendFailed': '消息发送失败，请重试。',
+  'agentTeams.communication.openSession': '打开会话',
   'agentTeams.communication.taskAssignment': '指派 {name}：{task} {subject}',
   'agentTeams.communication.taskClaimed': '{name} 领取了 {task} {subject}',
   'agentTeams.communication.assignment': '指派',

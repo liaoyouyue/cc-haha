@@ -4171,6 +4171,7 @@ export const jp: Record<TranslationKey, string> = {
   'agentTeams.communication.send': 'メッセージを送信',
   'agentTeams.communication.mentionMembers': 'チームメンバー',
   'agentTeams.communication.sendFailed': 'メッセージを届けられませんでした。再試行してください。',
+  'agentTeams.communication.openSession': 'セッションを開く',
   'agentTeams.communication.taskAssignment': '{name} に {task} {subject} を割り当てました',
   'agentTeams.communication.taskClaimed': '{name} が {task} {subject} を受け取りました',
   'agentTeams.communication.assignment': '割り当て',
