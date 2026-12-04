@@ -108,7 +108,8 @@ import { AgentTeamChip } from '@/components/chat/AgentTeamChip'
 import { ComputerUseEnableDialog } from '@/components/computer-use/ComputerUseEnableDialog'
 import { BrowserUseEnableDialog, BrowserUseTargetPill } from '@/components/browser-use/BrowserUseEnableDialog'
 import { AgentTeamsCostDialog } from '@/components/agentTeams/AgentTeamsCostDialog'
-import { withAgentTeamRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
+import { withAgentTeamPresetRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
+import { AgentTeamPresetDialog } from '@/components/chat/AgentTeamPresetDialog'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { executeFastSlashCommand } from '@/lib/fastModeCommand'
 import { recordRecentSkills } from '@/lib/recentSkills'
@@ -1057,7 +1058,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
       ? withBrowserUseRequest(serializedText, capabilityMenu.browserUse.preferredTarget)
       : serializedText
     const contentForModel = sendAsTeam
-      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : withAgentTeamRequest(contentWithBrowser))
+      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : withAgentTeamPresetRequest(capabilityMenu.agentTeamPreset, contentWithBrowser))
       : contentWithBrowser
     // The local server drops a frame over its input budget by closing the
     // socket, and the client would only reconnect: the first turn, with its
@@ -1860,6 +1861,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
                   <ComputerUseEnableDialog {...capabilityMenu.computerUseConsent} />
                   <BrowserUseEnableDialog {...capabilityMenu.browserUseConsent} />
                   <AgentTeamsCostDialog allowDismiss {...capabilityMenu.agentTeamsNotice} />
+                  <AgentTeamPresetDialog {...capabilityMenu.agentTeamPresetDialog} />
                 </div>
 
                 {!isMobileComposer && capabilityMenu.agentTeamArmed ? (

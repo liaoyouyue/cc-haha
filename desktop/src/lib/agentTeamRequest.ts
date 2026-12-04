@@ -22,6 +22,44 @@ export function withAgentTeamRequest(content: string): string {
   return content ? `${block}\n\n${content}` : block
 }
 
+/**
+ * Formation presets: the user picks one in the composer, and the wrapped
+ * instruction tells the model to staff that exact roster instead of deciding
+ * one itself. Same tag wrapper, so transcript reload strips it the same way.
+ */
+export type AgentTeamPresetKey = 'debug' | 'review' | 'feature' | 'custom'
+
+export const AGENT_TEAM_PRESETS: ReadonlyArray<{
+  key: AgentTeamPresetKey
+  instruction: string
+}> = [
+  {
+    key: 'debug',
+    instruction: 'Use an Agent Team to debug: spawn 3 team-debugger agents, each investigating a different hypothesis, '
+      + 'and have them report evidence to the lead who synthesizes the root cause.',
+  },
+  {
+    key: 'review',
+    instruction: 'Use an Agent Team to review: spawn 3 team-reviewer agents covering security, performance, and architecture, '
+      + 'then merge their findings into one verdict list.',
+  },
+  {
+    key: 'feature',
+    instruction: 'Use an Agent Team to build: spawn 1 team-lead agent plus 2 team-implementer agents with clear file-ownership boundaries, '
+      + 'and verify integration when they finish.',
+  },
+]
+
+export function agentTeamPresetInstruction(key: AgentTeamPresetKey | null): string {
+  if (!key || key === 'custom') return AGENT_TEAM_REQUEST_INSTRUCTION
+  return AGENT_TEAM_PRESETS.find(preset => preset.key === key)?.instruction ?? AGENT_TEAM_REQUEST_INSTRUCTION
+}
+
+export function withAgentTeamPresetRequest(key: AgentTeamPresetKey | null, content: string): string {
+  const block = `${OPEN_TAG}\n${agentTeamPresetInstruction(key)}\n${CLOSE_TAG}`
+  return content ? `${block}\n\n${content}` : block
+}
+
 export function isAntigravitySwarmRequest(text: string): boolean {
   return LEADING_SWARM_COMMAND.test(text.trim())
 }

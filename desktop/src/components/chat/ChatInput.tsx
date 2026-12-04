@@ -65,7 +65,8 @@ import { AgentTeamChip } from './AgentTeamChip'
 import { ComputerUseEnableDialog } from '@/components/computer-use/ComputerUseEnableDialog'
 import { BrowserUseEnableDialog, BrowserUseTargetPill } from '@/components/browser-use/BrowserUseEnableDialog'
 import { AgentTeamsCostDialog } from '@/components/agentTeams/AgentTeamsCostDialog'
-import { withAgentTeamRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
+import { withAgentTeamPresetRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
+import { AgentTeamPresetDialog } from './AgentTeamPresetDialog'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { recordRecentSkills } from '@/lib/recentSkills'
 import { composerReferencesApi, mentionProviderId } from '@/api/composerReferences'
@@ -1268,7 +1269,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
       ? withBrowserUseRequest(joinedContent, capabilityMenu.browserUse.preferredTarget)
       : joinedContent
     const contentForModel = sendAsTeam
-      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : withAgentTeamRequest(contentWithBrowser))
+      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : withAgentTeamPresetRequest(capabilityMenu.agentTeamPreset, contentWithBrowser))
       : contentWithBrowser
     const displayContent = text || (
       workspaceReferences.length > 0
@@ -2269,6 +2270,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
                     <ComputerUseEnableDialog {...capabilityMenu.computerUseConsent} />
                     <BrowserUseEnableDialog {...capabilityMenu.browserUseConsent} />
                     <AgentTeamsCostDialog allowDismiss {...capabilityMenu.agentTeamsNotice} />
+                    <AgentTeamPresetDialog {...capabilityMenu.agentTeamPresetDialog} />
                   </div>
 
                   {!isMobileComposer && capabilityMenu.agentTeamArmed && !isMemberSession ? (

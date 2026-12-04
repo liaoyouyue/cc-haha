@@ -7,7 +7,7 @@ import { marketApi } from '@/api/market'
 import { workflowsApi } from '@/api/workflows'
 import { useTranslation } from '@/i18n'
 import { COMPUTER_USE_ENABLE_REQUEST, needsComputerUsePermissionCard } from '@/lib/computerUseEnable'
-import { dismissAgentTeamsNotice, isAgentTeamsNoticeDismissed } from '@/lib/agentTeamsNotice'
+import { dismissAgentTeamsNotice } from '@/lib/agentTeamsNotice'
 import { readRecentSkills } from '@/lib/recentSkills'
 import { useBrowserUseStore } from '@/stores/browserUseStore'
 import { useMarketStore } from '@/stores/marketStore'
@@ -17,6 +17,7 @@ import { MARKET_TAB_ID, SETTINGS_TAB_ID, useTabStore } from '@/stores/tabStore'
 import { useUIStore } from '@/stores/uiStore'
 import type { ConnectorDto } from '@/types/connector'
 import type { ComposerReferenceCandidate } from '@/types/composerReference'
+import type { AgentTeamPresetKey } from '@/lib/agentTeamRequest'
 import type { NormalizedSkill } from '@/types/market'
 import type { WorkflowDefinition } from '@/types/workflow'
 import type { AgentProfile } from '@/types/session'
@@ -162,7 +163,12 @@ export function useCapabilityMenu(options: {
   onAction: (action: CapabilityAction) => void
   /** Agent Team is armed for the next message. */
   agentTeamArmed: boolean
+  /** Formation picked in the composer dialog; null = plain Agent Team. */
+  agentTeamPreset: AgentTeamPresetKey | null
+  /** Opens the formation picker (or arms directly when dismissed once). */
+  armAgentTeam(): void
   disarmAgentTeam(): void
+  agentTeamPresetDialog: { open: boolean, onPick: (key: AgentTeamPresetKey | null) => void, onClose: () => void }
   agentTeamsNotice: AgentTeamsNotice
   computerUseConsent: ComputerUseConsent
   browserUseConsent: BrowserUseConsent
@@ -174,6 +180,8 @@ export function useCapabilityMenu(options: {
   const [popularSkills, setPopularSkills] = useState<NormalizedSkill[]>([])
   const [recentSkillIds, setRecentSkillIds] = useState<string[]>([])
   const [armed, setArmed] = useState(false)
+  const [agentTeamPreset, setAgentTeamPreset] = useState<AgentTeamPresetKey | null>(null)
+  const [presetDialogOpen, setPresetDialogOpen] = useState(false)
   const [browserArmed, setBrowserArmed] = useState(false)
   const [consent, setConsent] = useState<{ open: boolean, loading: boolean }>({ open: false, loading: false })
   const [browserConsent, setBrowserConsent] = useState<{ open: boolean, loading: boolean }>({ open: false, loading: false })
@@ -354,14 +362,16 @@ export function useCapabilityMenu(options: {
         void installSkill(action.id, action.name)
         return
       case 'toggleAgentTeam':
-        if (!armed && !isAgentTeamsNoticeDismissed()) {
-          // Arming costs real tokens and time: say so first. Turning it off
-          // never asks.
-          setAgentTeamsNoticeOpen(true)
-          handlers.onClose()
+        if (armed) {
+          // Already armed: toggling off never asks anything.
+          setArmed(false)
+          setAgentTeamPreset(null)
           return
         }
-        setArmed(previous => !previous)
+        // Arming costs real tokens and time: pick a formation first (the cost
+        // notice is folded into the picker), then send.
+        setPresetDialogOpen(true)
+        handlers.onClose()
         return
       case 'setAgentProfile':
         if (!agentProfile?.onChange || action.profile === agentProfile.value) return
@@ -428,6 +438,19 @@ export function useCapabilityMenu(options: {
       setAgentTeamsNoticeOpen(false)
       setArmed(true)
     },
+  }
+
+  // "Staff first, then task": the picker doubles as the cost notice's gate.
+  // Picking a formation arms the switch with that roster; dismissing the
+  // dialog arms nothing.
+  const agentTeamPresetDialog = {
+    open: presetDialogOpen,
+    onPick: (key: AgentTeamPresetKey | null) => {
+      setPresetDialogOpen(false)
+      setAgentTeamPreset(key)
+      setArmed(true)
+    },
+    onClose: () => setPresetDialogOpen(false),
   }
 
   const computerUseConsent: ComputerUseConsent = {
@@ -499,7 +522,13 @@ export function useCapabilityMenu(options: {
     })).filter(section => section.items.length > 0) : sections,
     onAction,
     agentTeamArmed,
-    disarmAgentTeam: () => setArmed(false),
+    agentTeamPreset,
+    armAgentTeam: () => setPresetDialogOpen(true),
+    disarmAgentTeam: () => {
+      setArmed(false)
+      setAgentTeamPreset(null)
+    },
+    agentTeamPresetDialog,
     agentTeamsNotice,
     computerUseConsent,
     browserUseConsent,

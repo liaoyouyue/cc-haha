@@ -8,7 +8,7 @@ import { useSideChatStore } from '@/stores/sideChatStore'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom'
-import { withAgentTeamRequest } from '@/lib/agentTeamRequest'
+import { withAgentTeamPresetRequest } from '@/lib/agentTeamRequest'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { COMPUTER_USE_ENABLE_REQUEST } from '@/lib/computerUseEnable'
 import { AGENT_TEAMS_NOTICE_STORAGE_KEY, dismissAgentTeamsNotice } from '@/lib/agentTeamsNotice'
@@ -3002,23 +3002,24 @@ describe('ChatInput file mentions', () => {
     fireEvent.click(screen.getByLabelText('Open composer tools'))
     fireEvent.click((await screen.findByRole('option', { name: /Agent Teams/ })).querySelector('input[type="checkbox"]')!)
 
-    // Arming costs tokens and time, so the first attempt explains that. Cancel
-    // leaves the composer plain; confirming arms it.
-    const notice = await screen.findByRole('dialog')
-    expect(notice).toHaveTextContent('Uses a lot of tokens')
-    fireEvent.click(within(notice).getByRole('button', { name: 'Cancel' }))
+    // Arming now opens the formation picker ("staff first, then task"); it
+    // replaced the plain cost notice. Cancel leaves the composer plain.
+    const picker = await screen.findByRole('dialog')
+    expect(picker).toHaveTextContent('Pick a team formation')
+    fireEvent.click(within(picker).getByRole('button', { name: 'Cancel' }))
     expect(screen.queryByTestId('agent-team-chip')).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByLabelText('Open composer tools'))
     fireEvent.click((await screen.findByRole('option', { name: /Agent Teams/ })).querySelector('input[type="checkbox"]')!)
-    fireEvent.click(within(await screen.findByRole('dialog')).getByRole('button', { name: 'Turn on anyway' }))
+    // Picking a formation arms the composer with that roster.
+    fireEvent.click(within(await screen.findByRole('dialog')).getByTestId('agent-team-preset-debug'))
     const chip = await screen.findByTestId('agent-team-chip')
     expect(chip).toHaveTextContent('Agent Teams')
 
     fireEvent.keyDown(getComposerElement(), { key: 'Enter' })
     expect(mocks.wsSend).toHaveBeenCalledWith(sessionId, {
       type: 'user_message',
-      content: withAgentTeamRequest('Ship the release checklist'),
+      content: withAgentTeamPresetRequest('debug', 'Ship the release checklist'),
       attachments: [],
     })
     const messages = useChatStore.getState().sessions[sessionId]?.messages ?? []
@@ -3040,6 +3041,8 @@ describe('ChatInput file mentions', () => {
     render(<ChatInput compact />)
     fireEvent.click(screen.getByLabelText('Open composer tools'))
     fireEvent.click((await screen.findByRole('option', { name: /Agent Teams/ })).querySelector('input[type="checkbox"]')!)
+    // Staff first: pick any formation to arm, then disarm from the chip.
+    fireEvent.click(within(await screen.findByRole('dialog')).getByTestId('agent-team-preset-custom'))
     fireEvent.click(within(await screen.findByTestId('agent-team-chip')).getByRole('button', { name: 'Remove Agent Teams' }))
     expect(screen.queryByTestId('agent-team-chip')).not.toBeInTheDocument()
 
@@ -4866,6 +4869,8 @@ describe('ChatInput file mentions', () => {
 
     fireEvent.click(screen.getByLabelText('Open composer tools'))
     fireEvent.click((await screen.findByRole('option', { name: /Agent Teams/ })).querySelector('input[type="checkbox"]')!)
+    // Antigravity bypasses Claude Code formations; its picker still gates arming.
+    fireEvent.click(within(await screen.findByRole('dialog')).getByTestId('agent-team-preset-custom'))
     expect(await screen.findByTestId('agent-team-chip')).toBeInTheDocument()
 
     fireEvent.keyDown(getComposerElement(), { key: 'Enter' })
