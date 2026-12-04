@@ -1,6 +1,8 @@
-import { memo, useMemo, useState } from 'react'
-import { ArrowRight, Megaphone, MessageSquare, Settings2 } from 'lucide-react'
+import { memo, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { ArrowRight, ArrowUp, Megaphone, MessageSquare, Settings2 } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
+import { IconButton } from '@/components/ui/IconButton'
+import { teamsApi } from '@/api/teams'
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer'
 import { useTranslation, type TranslationKey } from '../../i18n'
 import type { TeamMember, TeamWorkbenchMessage, TeamWorkbenchSnapshot } from '../../types/team'
@@ -328,7 +330,184 @@ export function AgentTeamsCommunicationFeed({
         )}
         <AgentTeamsRevealMore reveal={reveal} remaining={visibleRows.length - mountedRows.length} />
       </div>
+
+      {snapshot.team.members.length > 0 && !snapshot.deletedAt ? (
+        <CommunicationComposer snapshot={snapshot} t={t} />
+      ) : null}
     </section>
+  )
+}
+
+/** A teammate's display name: its role name, or the bare part of `name@team`. */
+function memberDisplayName(member: TeamMember): string {
+  return member.name ?? member.agentId.split('@')[0] ?? member.agentId
+}
+
+/**
+ * The feed's own mailbox composer. `@` opens the member picker and the picked
+ * member receives the text; without a mention the message goes to the whole
+ * team, one mailbox write per member — the server has no broadcast endpoint.
+ */
+function CommunicationComposer({
+  snapshot,
+  t,
+}: {
+  snapshot: TeamWorkbenchSnapshot
+  t: TranslationFn
+}) {
+  const [text, setText] = useState('')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const [activeIndex, setActiveIndex] = useState(0)
+  const inputRef = useRef<HTMLInputElement>(null)
+  const members = snapshot.team.members
+
+  // A trailing `@query` that the user is still typing drives the picker.
+  const mentionQuery = /@([^\s@]*)$/.exec(text)?.[1] ?? null
+  const pickerOpen = mentionQuery !== null && !sending
+  const matches = useMemo(() => {
+    if (mentionQuery === null) return []
+    const query = mentionQuery.toLowerCase()
+    return members.filter((member) => {
+      const name = memberDisplayName(member).toLowerCase()
+      return !query || name.includes(query) || member.agentId.toLowerCase().includes(query)
+    })
+  }, [members, mentionQuery])
+  const active = matches[Math.min(activeIndex, Math.max(0, matches.length - 1))]
+
+  // Longest name first so `@builder-2` is not read as a mention of `builder`.
+  const mentionedMember = useMemo(() => {
+    const byLongestName = [...members].sort(
+      (left, right) => memberDisplayName(right).length - memberDisplayName(left).length,
+    )
+    return byLongestName.find((member) => text.includes(`@${memberDisplayName(member)}`)) ?? null
+  }, [members, text])
+
+  const pick = (member: TeamMember) => {
+    setText((current) => current.replace(/@([^\s@]*)$/, `@${memberDisplayName(member)} `))
+    setActiveIndex(0)
+    inputRef.current?.focus()
+  }
+
+  const send = async () => {
+    const body = text.trim()
+    if (!body || sending) return
+    setSending(true)
+    setError(null)
+    const targets = mentionedMember ? [mentionedMember] : members
+    try {
+      const results = await Promise.allSettled(
+        targets.map((member) => teamsApi.sendMemberMessage(snapshot.team.name, member.agentId, body)),
+      )
+      if (results.some((result) => result.status === 'rejected')) {
+        throw new Error('member delivery failed')
+      }
+      setText('')
+    } catch {
+      // Keep the draft so the send can be retried; members that already took
+      // the message will see it twice if the retry includes them.
+      setError(t('agentTeams.communication.sendFailed'))
+    } finally {
+      setSending(false)
+    }
+  }
+
+  const onKeyDown = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (pickerOpen && matches.length > 0) {
+      if (event.key === 'ArrowDown') {
+        event.preventDefault()
+        setActiveIndex((index) => (index + 1) % matches.length)
+        return
+      }
+      if (event.key === 'ArrowUp') {
+        event.preventDefault()
+        setActiveIndex((index) => (index - 1 + matches.length) % matches.length)
+        return
+      }
+      if (event.key === 'Enter' || event.key === 'Tab') {
+        event.preventDefault()
+        if (active) pick(active)
+        return
+      }
+      if (event.key === 'Escape') {
+        event.preventDefault()
+        setText((current) => current.replace(/@([^\s@]*)$/, ''))
+        return
+      }
+    }
+    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      void send()
+    }
+  }
+
+  const placeholder = t('agentTeams.communication.composePlaceholder')
+
+  return (
+    <div className="relative shrink-0 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2">
+      {pickerOpen && matches.length > 0 ? (
+        <ul
+          role="listbox"
+          aria-label={t('agentTeams.communication.mentionMembers')}
+          className="dropdown-glass popover-motion absolute bottom-full left-2 right-2 z-[var(--z-dropdown)] mb-1.5 max-h-52 overflow-y-auto rounded-[var(--radius-lg)] p-1"
+        >
+          {matches.map((member) => (
+            <li key={member.agentId} role="option" aria-selected={member === active}>
+              <button
+                type="button"
+                onMouseDown={(event) => event.preventDefault()}
+                onClick={() => pick(member)}
+                className={[
+                  'flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-left outline-none',
+                  member === active
+                    ? 'bg-[var(--color-surface-hover)] text-[var(--color-text-primary)]'
+                    : 'text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)]',
+                ].join(' ')}
+              >
+                <span className="min-w-0 truncate font-mono text-xs">
+                  {memberDisplayName(member)}
+                </span>
+                <span className="min-w-0 truncate text-[11px] text-[var(--color-text-tertiary)]">
+                  {member.role}
+                </span>
+              </button>
+            </li>
+          ))}
+        </ul>
+      ) : null}
+
+      <div className="flex items-center gap-1.5">
+        <input
+          ref={inputRef}
+          value={text}
+          onChange={(event) => {
+            setText(event.target.value)
+            setActiveIndex(0)
+            setError(null)
+          }}
+          onKeyDown={onKeyDown}
+          placeholder={placeholder}
+          aria-label={placeholder}
+          className="h-8 min-w-0 flex-1 rounded-[var(--radius-card-inner)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-[var(--color-text-tertiary)] hover:border-[var(--color-outline)] focus:border-[var(--color-border-focus)] focus:shadow-[var(--shadow-focus-ring)]"
+        />
+        <IconButton
+          icon={<ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" />}
+          label={t('agentTeams.communication.send')}
+          size="sm"
+          tone="brand"
+          filled
+          loading={sending}
+          disabled={!text.trim() || sending}
+          onClick={() => void send()}
+        />
+      </div>
+
+      {error ? (
+        <p role="alert" className="mt-1 text-[11px] text-[var(--color-error)]">
+          {error}
+        </p>
+      ) : null}
+    </div>
   )
 }
 
