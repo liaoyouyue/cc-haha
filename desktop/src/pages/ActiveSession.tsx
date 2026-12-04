@@ -6,7 +6,7 @@ import { openSessionSource } from '@/lib/sessionNavigation'
 import { AgentTeamsPlanCard } from '@/components/agentTeams/AgentTeamsPlanCard'
 import { lazy, Suspense, useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RefObject } from 'react'
-import { ArrowLeft, Folder, GitBranch, GitFork, History, Target, MessageCircleQuestion, TriangleAlert } from 'lucide-react'
+import { ArrowLeft, Folder, GitBranch, GitFork, History, Target, MessageCircleQuestion, TriangleAlert, UsersRound } from 'lucide-react'
 import { IconButton } from '@/components/ui/IconButton'
 import { openSideChat } from '@/lib/workspace/openSideChat'
 import { workspaceOpen } from '@/lib/workspace/openTarget'
@@ -53,6 +53,7 @@ import {
 import { getWorktreeDisplayName, WorktreeDetails } from '../components/chat/WorktreeDetails'
 import { WorkspaceSurface } from '../components/workbench/WorkspaceSurface'
 import { AgentTeamsStrip } from '../components/agentTeams/AgentTeamsSummary'
+import { AgentTeamsCommunicationFeed } from '../components/agentTeams/AgentTeamsCommunicationFeed'
 import { endedBeforeAnyMemberJoined, getWorkbenchPhase, snapshotWithHistoricalMembers } from '../components/agentTeams/agentTeamsModel'
 import { isAntigravitySwarmPaused } from '../lib/teamRunning'
 import {
@@ -419,6 +420,9 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
     session?.messageCount ?? 0,
   )
   const sessionSlashCommandCount = sessionState?.slashCommands.length ?? 0
+  // Chat-first on the main page: a live team shows its group chat inline,
+  // WeChat style, without opening the workbench tab.
+  const [teamChatOpen, setTeamChatOpen] = useState(true)
   const agentTeamsSnapshots = useTeamStore((s) => activeTabId
     ? s.workbenchesBySession[activeTabId]?.snapshots
     : undefined)
@@ -1040,6 +1044,33 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
                           : agentTeamsSnapshot.team.name,
                       )}
                     />
+                  ) : null}
+                  {agentTeamsSnapshot && !endedBeforeAnyMemberJoined(agentTeamsSnapshot) && !isLean && !showRightPanel ? (
+                    <div className="mt-2 min-w-0" data-testid="main-page-team-chat">
+                      {teamChatOpen ? (
+                        <div className="relative h-[280px] overflow-hidden rounded-[var(--radius-card-inner)] border border-[var(--color-border)]">
+                          <AgentTeamsCommunicationFeed snapshot={agentTeamsSnapshot} fill />
+                          <button
+                            type="button"
+                            aria-label={t('agentTeams.communication.close')}
+                            onClick={() => setTeamChatOpen(false)}
+                            className="absolute right-2 top-2 z-[var(--z-raised)] rounded-[var(--radius-xs)] border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
+                          >
+                            {t('agentTeams.communication.collapse')}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          data-testid="main-page-team-chat-open"
+                          onClick={() => setTeamChatOpen(true)}
+                          className="inline-flex items-center gap-1.5 rounded-[var(--radius-card-inner)] border border-[var(--color-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
+                        >
+                          <UsersRound size={12} strokeWidth={1.75} aria-hidden="true" />
+                          {t('agentTeams.communication.title')}
+                        </button>
+                      )}
+                    </div>
                   ) : null}
                 </SessionChatHeader>
               )}

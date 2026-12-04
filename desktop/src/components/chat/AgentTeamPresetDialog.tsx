@@ -147,17 +147,25 @@ export function AgentTeamPresetDialog({
                 </div>
               ))}
             </div>
+
+            {/* The primary action lives in the body, not the dialog footer: a
+                full-width button is impossible to miss and matches the
+                "create the group" moment of a chat app. */}
+            <button
+              type="button"
+              data-testid="agent-team-start-group"
+              onClick={confirmRoster}
+              disabled={draft.length === 0}
+              className="mt-3 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--color-primary)] text-[13px] font-semibold text-[var(--color-on-primary)] outline-none transition-colors hover:bg-[var(--color-primary-container)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
+            >
+              <Users size={14} strokeWidth={1.75} aria-hidden="true" />
+              {t('agentTeams.preset.startGroup')}
+            </button>
           </div>
         </div>
       )}
       actions={[
         { label: t('common.cancel'), onClick: onClose, variant: 'secondary' },
-        {
-          label: t('agentTeams.preset.startGroup'),
-          onClick: confirmRoster,
-          variant: 'primary',
-          disabled: draft.length === 0,
-        },
       ]}
     />
   )

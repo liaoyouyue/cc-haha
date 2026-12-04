@@ -1,7 +1,7 @@
 import { act, renderHook, waitFor } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { NormalizedSkill } from '@/types/market'
-import { AGENT_TEAMS_NOTICE_STORAGE_KEY, dismissAgentTeamsNotice, isAgentTeamsNoticeDismissed } from '@/lib/agentTeamsNotice'
+import { AGENT_TEAMS_NOTICE_STORAGE_KEY, dismissAgentTeamsNotice } from '@/lib/agentTeamsNotice'
 import { browserHost } from '@/lib/desktopHost/browserHost'
 import { useBrowserUseStore } from '@/stores/browserUseStore'
 import { useMarketStore } from '@/stores/marketStore'
@@ -167,51 +167,39 @@ describe('useCapabilityMenu', () => {
     expect(skillChildKeys(result)).toContain('market-skill:excalidraw')
   })
 
-  it('asks before arming Agent Team, and arms only after the user confirms', () => {
+  it('opens the team picker on the first toggle, and only arms once a team is picked', () => {
     const { result, composer } = renderMenu()
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
     expect(result.current.agentTeamArmed).toBe(false)
-    expect(result.current.agentTeamsNotice.open).toBe(true)
+    expect(result.current.agentTeamPresetDialog.open).toBe(true)
     expect(composer.onClose).toHaveBeenCalled()
 
-    act(() => result.current.agentTeamsNotice.onClose())
-    expect(result.current.agentTeamsNotice.open).toBe(false)
+    act(() => result.current.agentTeamPresetDialog.onClose())
+    expect(result.current.agentTeamPresetDialog.open).toBe(false)
     expect(result.current.agentTeamArmed).toBe(false)
 
+    // Picking anything in the picker arms the composer.
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
-    act(() => result.current.agentTeamsNotice.onConfirm({ dontRemind: false }))
-    expect(result.current.agentTeamsNotice.open).toBe(false)
+    act(() => result.current.agentTeamPresetDialog.onPickRoster([{ role: 'team-lead' }]))
+    expect(result.current.agentTeamPresetDialog.open).toBe(false)
     expect(result.current.agentTeamArmed).toBe(true)
-    expect(isAgentTeamsNoticeDismissed()).toBe(false)
 
     // Turning it off never asks.
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
     expect(result.current.agentTeamArmed).toBe(false)
-    expect(result.current.agentTeamsNotice.open).toBe(false)
-  })
-
-  it('stops asking once the user chose not to be reminded', () => {
-    const first = renderMenu()
-    act(() => first.result.current.onAction({ type: 'toggleAgentTeam' }))
-    act(() => first.result.current.agentTeamsNotice.onConfirm({ dontRemind: true }))
-    expect(first.result.current.agentTeamArmed).toBe(true)
-    first.unmount()
-
-    const second = renderMenu()
-    act(() => second.result.current.onAction({ type: 'toggleAgentTeam' }))
-    expect(second.result.current.agentTeamsNotice.open).toBe(false)
-    expect(second.result.current.agentTeamArmed).toBe(true)
   })
 
   it('arms Agent Team until disarmed, and never while Settings turns it off', () => {
     dismissAgentTeamsNotice()
     const { result, rerender } = renderMenu()
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
+    act(() => result.current.agentTeamPresetDialog.onPick('debug'))
     expect(result.current.agentTeamArmed).toBe(true)
     act(() => result.current.disarmAgentTeam())
     expect(result.current.agentTeamArmed).toBe(false)
 
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
+    act(() => result.current.agentTeamPresetDialog.onPick('debug'))
     act(() => useSettingsStore.setState({ agentTeamsEnabled: false }))
     rerender()
     expect(result.current.agentTeamArmed).toBe(false)
@@ -437,6 +425,7 @@ describe('the Agent mode row', () => {
       open: true, cwd: '/repo', references: [], handlers: handlers(), agentProfile: { value: 'standard', onChange },
     }))
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
+    act(() => result.current.agentTeamPresetDialog.onPick('debug'))
     expect(result.current.agentTeamArmed).toBe(true)
 
     act(() => result.current.onAction({ type: 'setAgentProfile', profile: 'lean' }))
@@ -497,6 +486,7 @@ describe('the Agent mode row', () => {
     expect(teamRow).toMatchObject({ action: { type: 'toggleAgentTeam' }, switch: { checked: false, disabled: false } })
 
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
+    act(() => result.current.agentTeamPresetDialog.onPick('debug'))
     expect(result.current.agentTeamArmed).toBe(true)
 
     act(() => result.current.disarmAgentTeam())
@@ -533,5 +523,22 @@ describe('the Agent mode row', () => {
 
     act(() => result.current.browserUse.disarm())
     expect(result.current.browserUse.armed).toBe(false)
+  })
+})
+
+describe('agent team roster arming', () => {
+  it('arms and keeps the roster when a hand-picked roster is confirmed', () => {
+    const { result } = renderMenu()
+    act(() => {
+      result.current.onAction({ type: 'toggleAgentTeam' })
+    })
+    expect(result.current.agentTeamPresetDialog.open).toBe(true)
+
+    act(() => {
+      result.current.agentTeamPresetDialog.onPickRoster([{ role: 'team-lead' }, { role: 'team-debugger', model: 'gpt-5' }])
+    })
+    expect(result.current.agentTeamPresetDialog.open).toBe(false)
+    expect(result.current.agentTeamArmed).toBe(true)
+    expect(result.current.agentTeamRoster).toEqual([{ role: 'team-lead' }, { role: 'team-debugger', model: 'gpt-5' }])
   })
 })

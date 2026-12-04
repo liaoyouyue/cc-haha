@@ -8,7 +8,7 @@ import { useSideChatStore } from '@/stores/sideChatStore'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom'
-import { withAgentTeamPresetRequest } from '@/lib/agentTeamRequest'
+import { withAgentTeamPresetRequest, withAgentTeamRosterRequest } from '@/lib/agentTeamRequest'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { COMPUTER_USE_ENABLE_REQUEST } from '@/lib/computerUseEnable'
 import { AGENT_TEAMS_NOTICE_STORAGE_KEY, dismissAgentTeamsNotice } from '@/lib/agentTeamsNotice'
@@ -3034,6 +3034,47 @@ describe('ChatInput file mentions', () => {
     setComposerText('Follow-up', 9)
     fireEvent.keyDown(getComposerElement(), { key: 'Enter' })
     expect(mocks.wsSend).toHaveBeenLastCalledWith(sessionId, { type: 'user_message', content: 'Follow-up', attachments: [] })
+  })
+
+  it('arms from the start-group button in Chinese locale', async () => {
+    useSettingsStore.setState({ locale: 'zh' })
+    try {
+      render(<ChatInput compact />)
+      setComposerText('修崩溃', 3)
+      fireEvent.click(screen.getByRole('button', { name: /打开|Open/ }))
+      const opt = await screen.findByRole('option', { name: /智能体团队|Agent Teams/ })
+      fireEvent.click(opt.querySelector('input[type="checkbox"]')!)
+      const dialog = await screen.findByRole('dialog')
+      const btn = within(dialog).getByRole('button', { name: /开群/ })
+      fireEvent.click(btn)
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      expect(await screen.findByTestId('agent-team-chip')).toBeInTheDocument()
+    } finally {
+      useSettingsStore.setState({ locale: 'en' })
+    }
+  })
+
+  it('arms from the start-group button with the hand-picked roster', async () => {
+    render(<ChatInput compact />)
+    setComposerText('Fix the crash', 14)
+
+    fireEvent.click(screen.getByLabelText('Open composer tools'))
+    fireEvent.click((await screen.findByRole('option', { name: /Agent Teams/ })).querySelector('input[type="checkbox"]')!)
+    const dialog = await screen.findByRole('dialog')
+
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Start group' }))
+
+    // Dialog closes and the composer shows the team chip.
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const chip = await screen.findByTestId('agent-team-chip')
+    expect(chip).toHaveTextContent('Agent Teams')
+
+    fireEvent.keyDown(getComposerElement(), { key: 'Enter' })
+    expect(mocks.wsSend).toHaveBeenCalledWith(sessionId, {
+      type: 'user_message',
+      content: withAgentTeamRosterRequest([{ role: 'team-lead' }], 'Fix the crash'),
+      attachments: [],
+    })
   })
 
   it('disarms Agent Team from the chip before sending', async () => {
