@@ -216,7 +216,7 @@ describe('AgentTeamsCommunicationFeed', () => {
     expect(document.body.textContent).not.toContain('Custom event')
   })
 
-  it('keeps authored Markdown readable and uses compact 22px routing figures', () => {
+  it('keeps authored Markdown readable and uses bubble avatars with meta routing', () => {
     render(<AgentTeamsCommunicationFeed snapshot={snapshot([
       message({
         id: 'markdown',
@@ -230,9 +230,11 @@ describe('AgentTeamsCommunicationFeed', () => {
     expect(row.querySelector('h2')?.textContent).toBe('Finding A')
     expect(row.querySelector('strong')?.textContent).toBe('Key evidence')
     expect(row.textContent).not.toContain('## Finding A')
-    expect(screen.getByTestId('agent-teams-message-markdown-from').textContent).toBe('builder@team-a')
-    expect(screen.getByTestId('agent-teams-message-markdown-to').textContent).toBe('reviewer')
-    expect(screen.getByTestId('agent-teams-message-markdown-from-avatar').className).toContain('h-[22px]')
+    // Bubble layout: the sender name lives in the header row above the bubble
+    // (the avatar column also carries an sr-only copy of it).
+    expect(screen.getAllByTestId('agent-teams-message-markdown-from')[0]?.textContent).toBe('builder@team-a')
+    expect(screen.getAllByTestId('agent-teams-message-markdown-to')[0]?.textContent).toBe('reviewer')
+    expect(screen.getByTestId('agent-teams-message-markdown-from-avatar').className).toContain('h-[34px]')
     expect(screen.getByTestId('agent-teams-message-markdown-from-avatar').getAttribute('data-avatar-key')).toBe('server-engineer')
     expect(screen.getByTestId('agent-teams-message-markdown-to-avatar').getAttribute('data-avatar-key')).toBe('security-reviewer')
   })

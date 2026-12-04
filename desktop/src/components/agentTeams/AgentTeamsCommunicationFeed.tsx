@@ -628,33 +628,8 @@ const FeedRow = memo(function FeedRow({
         <span className="absolute bottom-3 left-0 top-3 w-0.5 rounded-r-full bg-[var(--color-info)]" aria-hidden="true" />
       ) : null}
 
-      <div className="flex min-w-0 items-center gap-2">
-        <span
-          className={[
-            'inline-flex shrink-0 items-center gap-1.5 rounded-[var(--radius-sm)] border px-2 py-0.5 text-[11px] font-semibold',
-            categoryTagClass(category),
-          ].join(' ')}
-        >
-          <Icon size={12} strokeWidth={1.75} aria-hidden="true" />
-          {categoryLabel(category, t)}
-        </span>
-        {message.taskId ? (
-          <span className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-surface-container-high)] px-1.5 py-0.5 font-mono text-[11px] text-[var(--color-text-tertiary)]">
-            #{message.taskId}
-          </span>
-        ) : null}
-        <time
-          dateTime={message.timestamp}
-          className="ml-auto shrink-0 font-mono text-[11px] tabular-nums text-[var(--color-text-tertiary)]"
-        >
-          {time}
-        </time>
-      </div>
-
-      <div
-        data-testid={`agent-teams-message-${message.id}-route`}
-        className="mt-1.5 flex min-w-0 items-center gap-1.5"
-      >
+      {/* WeChat-style: avatar on the left, nickname above the bubble, body inside. */}
+      <div className="flex min-w-0 gap-2.5">
         <ParticipantFigure
           participant={senderParticipant}
           name={message.from}
@@ -662,62 +637,109 @@ const FeedRow = memo(function FeedRow({
           avatarTestId={`agent-teams-message-${message.id}-from-avatar`}
           onOpen={senderParticipant.member ? () => openMember(senderParticipant) : undefined}
           t={t}
+          bubbleLayout
         />
-        <ArrowRight size={12} strokeWidth={1.75} aria-hidden="true" className="shrink-0 text-[var(--color-text-tertiary)]" />
-        {recipientParticipant ? (
-          <ParticipantFigure
-            participant={recipientParticipant}
-            name={recipient}
-            nameTestId={`agent-teams-message-${message.id}-to`}
-            avatarTestId={`agent-teams-message-${message.id}-to-avatar`}
-            onOpen={recipientParticipant.member ? () => openMember(recipientParticipant) : undefined}
-            t={t}
-          />
-        ) : (
-          <span
-            data-testid={`agent-teams-message-${message.id}-to`}
-            className="inline-flex min-w-0 flex-1 items-center gap-1.5"
-            title={recipient}
+        <div className="min-w-0 flex-1">
+          <div className="flex min-w-0 items-baseline gap-2">
+            <span
+              data-testid={`agent-teams-message-${message.id}-from`}
+              className="min-w-0 truncate text-[11px] font-semibold"
+              style={{ color: senderParticipant.accent }}
+            >
+              {message.from}
+            </span>
+            <time
+              dateTime={message.timestamp}
+              className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--color-text-tertiary)]"
+            >
+              {time}
+            </time>
+            <span
+              className={[
+                'inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-sm)] border px-1.5 py-0.5 text-[10px] font-semibold',
+                categoryTagClass(category),
+              ].join(' ')}
+            >
+              <Icon size={10} strokeWidth={1.75} aria-hidden="true" />
+              {categoryLabel(category, t)}
+            </span>
+            {message.taskId ? (
+              <span className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-surface-container-high)] px-1.5 py-0.5 font-mono text-[10px] text-[var(--color-text-tertiary)]">
+                #{message.taskId}
+              </span>
+            ) : null}
+            {repeats > 1 ? (
+              <span
+                data-testid={`agent-teams-message-${message.id}-repeats`}
+                className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-surface-container-high)] px-1.5 py-0.5 font-mono text-[10px] tabular-nums text-[var(--color-text-tertiary)]"
+              >
+                ×{repeats}
+              </span>
+            ) : null}
+          </div>
+
+          <div
+            data-testid={`agent-teams-message-${message.id}-body`}
+            data-collapsed={collapsed ? 'true' : 'false'}
+            className="relative mt-1 inline-block max-w-full rounded-[var(--radius-card-inner)] rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface-container-low)] px-3 py-2 text-[13px] leading-[1.55] text-[var(--color-text-primary)]"
           >
-            <span className="inline-flex h-[22px] w-[22px] shrink-0 items-center justify-center rounded-full border border-[var(--color-border)] bg-[var(--color-surface-container)] text-[var(--color-text-secondary)]">
-              <Megaphone size={11} strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <span className="min-w-0 truncate font-mono text-[11px] font-medium text-[var(--color-text-secondary)]">
-              {recipient}
-            </span>
-          </span>
-        )}
-      </div>
+            <div className={collapsed ? 'max-h-[148px] overflow-hidden' : ''}>
+              <MarkdownRenderer
+                content={text}
+                variant="compact"
+                className="prose-p:first:mt-0 prose-p:last:mb-0 prose-p:text-[13px] prose-p:leading-[1.55] prose-li:text-[13px] prose-li:leading-[1.55] prose-headings:first:mt-0 prose-headings:text-[var(--color-text-primary)] prose-code:text-[11px]"
+              />
+            </div>
+            {collapsed ? (
+              <span
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-[var(--color-surface-container-low)]"
+              />
+            ) : null}
+          </div>
 
-      <div
-        data-testid={`agent-teams-message-${message.id}-body`}
-        data-collapsed={collapsed ? 'true' : 'false'}
-        className="relative mt-[7px] text-[13px] leading-[1.55]"
-      >
-        <div className={collapsed ? 'max-h-[148px] overflow-hidden' : ''}>
-          <MarkdownRenderer
-            content={text}
-            variant="compact"
-            className="prose-p:first:mt-0 prose-p:last:mb-0 prose-p:text-[13px] prose-p:leading-[1.55] prose-li:text-[13px] prose-li:leading-[1.55] prose-headings:first:mt-0 prose-headings:text-[var(--color-text-primary)] prose-code:text-[11px]"
-          />
+          {isTruncatable ? (
+            <button
+              type="button"
+              onClick={() => setExpanded((current) => !current)}
+              className="relative mt-1.5 block rounded-[var(--radius-control)] text-[11px] font-medium text-[var(--color-text-accent)] outline-none transition-[transform,color] duration-200 hover:underline focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] active:scale-[0.98]"
+            >
+              {t(expanded ? 'agentTeams.communication.collapse' : 'agentTeams.communication.expand')}
+            </button>
+          ) : null}
+
+          {recipientParticipant || message.kind !== 'direct' ? (
+            <div
+              data-testid={`agent-teams-message-${message.id}-route`}
+              className="mt-1 flex min-w-0 items-center gap-1 text-[10px] text-[var(--color-text-tertiary)]"
+            >
+              <ArrowRight size={10} strokeWidth={1.75} aria-hidden="true" />
+              {recipientParticipant ? (
+                <ParticipantFigure
+                  participant={recipientParticipant}
+                  name={recipient}
+                  nameTestId={`agent-teams-message-${message.id}-to`}
+                  avatarTestId={`agent-teams-message-${message.id}-to-avatar`}
+                  onOpen={recipientParticipant.member ? () => openMember(recipientParticipant) : undefined}
+                  t={t}
+                  bubbleLayout
+                />
+              ) : (
+                <span
+                  data-testid={`agent-teams-message-${message.id}-to`}
+                  className="inline-flex min-w-0 items-center gap-1"
+                  title={recipient}
+                >
+                  <Megaphone size={10} strokeWidth={1.75} aria-hidden="true" />
+                  <span className="min-w-0 truncate font-mono text-[10px]">
+                    {recipient}
+                  </span>
+                </span>
+              )}
+            </div>
+          ) : null}
         </div>
-        {collapsed ? (
-          <span
-            aria-hidden="true"
-            className="pointer-events-none absolute inset-x-0 bottom-0 h-12 bg-gradient-to-b from-transparent to-[var(--color-surface)]"
-          />
-        ) : null}
       </div>
-
-      {isTruncatable ? (
-        <button
-          type="button"
-          onClick={() => setExpanded((current) => !current)}
-          className="relative mt-2 rounded-[var(--radius-control)] text-[11px] font-medium text-[var(--color-text-accent)] outline-none transition-[transform,color] duration-200 hover:underline focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] active:scale-[0.98]"
-        >
-          {t(expanded ? 'agentTeams.communication.collapse' : 'agentTeams.communication.expand')}
-        </button>
-      ) : null}
     </article>
   )
 })
@@ -729,6 +751,7 @@ function ParticipantFigure({
   avatarTestId,
   onOpen,
   t,
+  bubbleLayout = false,
 }: {
   participant: MessageParticipant
   name: string
@@ -737,14 +760,25 @@ function ParticipantFigure({
   /** Present only for real team members: clicking jumps into their session. */
   onOpen?: () => void
   t: TranslationFn
+  /** Bubble mode: avatar only (the name lives in the bubble's header row). */
+  bubbleLayout?: boolean
 }) {
   return (
-    <span className="inline-flex min-w-0 flex-1 items-center gap-1.5" title={name}>
+    <span
+      className={[
+        'inline-flex min-w-0 items-center gap-1.5',
+        bubbleLayout ? 'shrink-0 flex-col self-start' : 'flex-1',
+      ].join(' ')}
+      title={name}
+    >
       <span
         data-testid={avatarTestId}
         data-avatar-key={participant.avatarKey}
         aria-hidden="true"
-        className="relative h-[22px] w-[22px] shrink-0"
+        className={[
+          'relative shrink-0',
+          bubbleLayout ? 'h-[34px] w-[34px]' : 'h-[22px] w-[22px]',
+        ].join(' ')}
       >
         <img
           src={MEMBER_AVATARS[participant.avatarKey]}
@@ -753,17 +787,22 @@ function ParticipantFigure({
           className="h-full w-full select-none object-contain"
         />
         <span
-          className="absolute bottom-0 left-1/2 h-0.5 w-3 -translate-x-1/2 rounded-full border border-[var(--color-surface)]"
+          className={[
+            'absolute left-1/2 -translate-x-1/2 rounded-full border border-[var(--color-surface)]',
+            bubbleLayout ? 'bottom-0 h-1 w-4' : 'bottom-0 h-0.5 w-3',
+          ].join(' ')}
           style={{ background: participant.accent }}
         />
       </span>
-      <span
-        data-testid={nameTestId}
-        className="min-w-0 truncate font-mono text-[11px] font-medium text-[var(--color-text-secondary)]"
-      >
-        {name}
-      </span>
-      {onOpen ? (
+      {bubbleLayout ? (
+        <span
+          data-testid={nameTestId}
+          className="sr-only"
+        >
+          {name}
+        </span>
+      ) : null}
+      {bubbleLayout && onOpen ? (
         <button
           type="button"
           data-testid={`${nameTestId}-open`}
@@ -776,6 +815,30 @@ function ParticipantFigure({
         >
           <SquareArrowOutUpRight size={11} strokeWidth={1.75} aria-hidden="true" />
         </button>
+      ) : null}
+      {!bubbleLayout ? (
+        <>
+          <span
+            data-testid={nameTestId}
+            className="min-w-0 truncate font-mono text-[11px] font-medium text-[var(--color-text-secondary)]"
+          >
+            {name}
+          </span>
+          {onOpen ? (
+            <button
+              type="button"
+              data-testid={`${nameTestId}-open`}
+              aria-label={t('agentTeams.communication.openSession')}
+              onClick={(event) => {
+                event.stopPropagation()
+                onOpen()
+              }}
+              className="inline-flex shrink-0 items-center justify-center rounded-[var(--radius-xs)] p-0.5 text-[var(--color-text-tertiary)] outline-none transition-[color,background-color] duration-150 hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+            >
+              <SquareArrowOutUpRight size={11} strokeWidth={1.75} aria-hidden="true" />
+            </button>
+          ) : null}
+        </>
       ) : null}
     </span>
   )
