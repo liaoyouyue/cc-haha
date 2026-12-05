@@ -28,6 +28,7 @@ import { DRAFT_RUNTIME_SELECTION_KEY, useSessionRuntimeStore } from '../../store
 import { useTeamStore } from '../../stores/teamStore'
 import { teamRuntimeControlKey, teamRuntimeScope, useTeamRuntimeControlStore } from '@/stores/teamRuntimeControlStore'
 import { useSettingsStore } from '../../stores/settingsStore'
+import { useProviderStore } from '../../stores/providerStore'
 import { isTouchH5Document } from '../../lib/touchH5'
 import {
   formatWorkspaceReferencePrompt,
@@ -1172,6 +1173,11 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
     // Belt and braces: the composer is disabled too, but every send path (Enter,
     // slash-Enter, programmatic) funnels through here.
     if (questionPending) return
+    // A brand-new session has no runtime selection yet; the provider list is
+    // only fetched when the model picker mounts. Without it the first message
+    // falls back to the official provider and fails with "Not logged in".
+    const providerStore = useProviderStore.getState()
+    if (!providerStore.hasLoadedProviders) await providerStore.fetchProviders()
     const text = input.trim()
     if (isLean && resolvedPermissionMode === 'plan') {
       useUIStore.getState().addToast({ type: 'info', message: t('agentProfile.planUnavailable') })

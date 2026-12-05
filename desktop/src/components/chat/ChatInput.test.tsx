@@ -170,6 +170,7 @@ import { useChatStore, type RepositoryLaunchDraftState } from '../../stores/chat
 import { useSessionStore } from '../../stores/sessionStore'
 import { useSessionRuntimeStore } from '../../stores/sessionRuntimeStore'
 import { useSettingsStore } from '../../stores/settingsStore'
+import { useProviderStore } from '../../stores/providerStore'
 import { useTabStore } from '../../stores/tabStore'
 import { useWorkspaceChatContextStore } from '../../stores/workspaceChatContextStore'
 import { useWorkflowStore } from '../../stores/workflowStore'
@@ -269,6 +270,9 @@ describe('ChatInput file mentions', () => {
     localStorage.removeItem(RECENT_SKILLS_STORAGE_KEY)
     localStorage.removeItem(AGENT_TEAMS_NOTICE_STORAGE_KEY)
     useSideChatStore.setState({ entries: {} })
+    // ChatInput now awaits provider discovery before the first send; mark it
+    // loaded so unit sends do not trigger the real /api/providers request.
+    useProviderStore.setState({ hasLoadedProviders: true, isLoading: false })
     useTeamPlanStore.setState({ bySession: {} })
     useTeamStore.setState({ workbenchesBySession: {} })
     mocks.voiceSupported.mockReturnValue(false)
@@ -4879,6 +4883,16 @@ describe('ChatInput file mentions', () => {
       modelId: 'gemini-3.8-pro',
       effortLevel: 'high',
     })
+  })
+
+  it('loads the provider list before the first send so a new session does not fall back to the official provider', async () => {
+    const fetchProviders = vi.spyOn(useProviderStore.getState(), 'fetchProviders').mockResolvedValue()
+    useProviderStore.setState({ hasLoadedProviders: false })
+    render(<ChatInput sessionId={sessionId} compact />)
+    setComposerText('hello', 30)
+
+    fireEvent.keyDown(getComposerElement(), { key: 'Enter' })
+    await waitFor(() => expect(fetchProviders).toHaveBeenCalledTimes(1))
   })
 
   it('arms Agent Teams from the + menu in an Antigravity session and sends /swarm idempotently', async () => {
