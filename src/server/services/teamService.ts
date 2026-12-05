@@ -1955,7 +1955,8 @@ export class TeamService {
         }
         let target = config.members.find(member => member.agentId === config.leadAgentId)
         let body = text
-        if (text.startsWith('@')) {
+        const addressed = text.startsWith('@')
+        if (addressed) {
           target = [...config.members].sort((left, right) => right.name.length - left.name.length).find(member => (
             text.startsWith(`@${member.name}`) && /^(?:\s|[，。！？,:!?]|$)/.test(text.slice(member.name.length + 1))
           ))
@@ -1964,7 +1965,9 @@ export class TeamService {
           if (body.startsWith('@')) throw ApiError.badRequest('Address one group member at a time')
         }
         if (!target) throw ApiError.notFound('The group host is not available')
-        if (plan?.approvedSnapshot) {
+        // The lead is the group host, not a plan member: only @addressed
+        // teammates need to appear in the approved roster.
+        if (addressed && plan?.approvedSnapshot) {
           const approved = plan.approvedSnapshot.members.some(member => member.name === target!.name)
           if (!approved) throw new ApiError(403, `${target.name} was not approved for this team`, 'MEMBER_NOT_APPROVED')
         }

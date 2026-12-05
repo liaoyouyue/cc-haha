@@ -4495,6 +4495,10 @@ describe('TeamService', () => {
     await writeTeamConfig('group-chat', after)
     await expect(service.sendGroupMessage('group-chat', '@Intruder 干活', { incarnationId: teamIncarnationId(after) }))
       .rejects.toMatchObject({ statusCode: 403, code: 'MEMBER_NOT_APPROVED' })
+    // The host is not a plan member; an unaddressed message must still reach it.
+    await service.sendGroupMessage('group-chat', '开始工作', { incarnationId: teamIncarnationId(after) })
+    const leadInbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Lead-Agent.json'), 'utf8'))
+    expect(leadInbox.at(-1).text).toContain('开始工作')
   })
 
   it('group chat includes ordinary replies from the addressed turn, not private turns or thinking', async () => {
