@@ -76,11 +76,21 @@ test('unrelated corrupt plan is isolated from session lookup', async () => {
   await writeFile(join(getTeamDir('broken'), 'plan.json'), '{broken')
   expect((await findTeamPlanForSession('session'))?.planId).toBe(plan.planId)
 })
-test('submission requires assigned work for every member', async () => {
+test('a chat roster can be approved without inventing tasks, but never skips human approval', async () => {
+  const { isTeamExecutionApproved } = await import('./teamPlanStore.js')
   const plan = await draft()
   const empty = await replaceTeamPlan('review', identity(plan), { tasks: [] })
-  await expect(submitTeamPlan('review', identity(empty))).rejects.toThrow('assigned tasks')
-  const unassigned = await replaceTeamPlan('review', identity(empty), { tasks: [{ id: 't', subject: 'unassigned', dependencies: [] }] })
+  const submitted = await submitTeamPlan('review', identity(empty))
+  expect(submitted.state).toBe('review_pending')
+  expect(await isTeamExecutionApproved('review', 'Worker')).toBe(false)
+  const approved = (await approveTeamPlan('review', identity(submitted), 'open-chat', submitted)).plan
+  expect(approved.approvedSnapshot?.tasks).toEqual([])
+  expect(approved.approvedSnapshot?.members[0]?.runtime).toEqual(runtime)
+  expect(await isTeamExecutionApproved('review', 'Worker')).toBe(true)
+})
+test('task-based plans still require assigned work for every member', async () => {
+  const plan = await draft()
+  const unassigned = await replaceTeamPlan('review', identity(plan), { tasks: [{ id: 't', subject: 'unassigned', dependencies: [] }] })
   await expect(submitTeamPlan('review', identity(unassigned))).rejects.toThrow('Every member')
 })
 test('multiple incremental rosters retain all existing members and reject duplicate starts', async () => {

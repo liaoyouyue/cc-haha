@@ -68,15 +68,15 @@ export type AgentTeamRosterEntry = {
 
 /**
  * Hand-picked roster: "spawn exactly these people". The instruction names the
- * roster so the plan card comes pre-staffed; the message after the block is
- * the task, same as a group chat's first line.
+ * roster so the plan card comes pre-staffed; the message after the block opens
+ * a group chat — discuss first, split into tasks only when the user asks.
  */
 export function withAgentTeamRosterRequest(roster: AgentTeamRosterEntry[], content: string): string {
   const people = roster
     .map(entry => (entry.model ? `${entry.role} (model: ${entry.model})` : entry.role))
     .join(', ')
   const instruction = roster.length > 0
-    ? `Use an Agent Team with exactly this roster: ${people}. Do not add or drop members; split the goal below into tasks for them.`
+    ? `Use an Agent Team with exactly this roster: ${people}. Do not add or drop members and do not invent tasks. The message below opens a group chat: discuss it with the members, and only create or split tasks when the user explicitly asks for work to be done.`
     : AGENT_TEAM_REQUEST_INSTRUCTION
   const block = `${OPEN_TAG}\n${instruction}\n${CLOSE_TAG}`
   return content ? `${block}\n\n${content}` : block

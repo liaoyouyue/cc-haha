@@ -4443,6 +4443,83 @@ describe('TeamService', () => {
     expect(inbox.at(-1)?.text).toBe('Check the auth changes')
   })
 
+  it('group chat delivers an unmentioned message only to the lead and keeps its visible text', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    await service.sendGroupMessage('group-chat', '先聊一下方向', { incarnationId: teamIncarnationId(config) })
+    const inboxDir = path.join(tmpDir, 'teams', 'group-chat', 'inboxes')
+    expect((await fs.readdir(inboxDir)).filter(file => file.endsWith('.json'))).toEqual(['Lead-Agent.json'])
+    const inbox = JSON.parse(await fs.readFile(path.join(inboxDir, 'Lead-Agent.json'), 'utf8'))
+    expect(inbox).toHaveLength(1)
+    expect(inbox[0].from).toBe('user')
+    expect(inbox[0].text).toContain('先聊一下方向')
+    const snapshot = await service.getWorkbench('group-chat')
+    expect(snapshot.messages.map(message => message.text)).toEqual(['先聊一下方向'])
+  })
+
+  it('group chat routes a complete leading mention, shares recent discussion, and never broadcasts an unknown name', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    await writeTeamInbox('group-chat', 'Lead Agent', [
+      { id: 'prior', from: 'reviewer', text: '上一轮决定先做桌面端', timestamp: '2026-12-01T00:00:00.000Z', read: true },
+    ])
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '@Worker Agent 你怎么看？', options)
+    const inbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))
+    expect(inbox).toHaveLength(1)
+    expect(inbox[0].text).toContain('上一轮决定先做桌面端')
+    expect(inbox[0].text).toContain('你怎么看？')
+    await expect(service.sendGroupMessage('group-chat', '@Worker Agent-extra 错名字', options)).rejects.toMatchObject({ statusCode: 400 })
+    await expect(service.sendGroupMessage('group-chat', '@ghost 不要广播', options)).rejects.toMatchObject({ statusCode: 400 })
+    await expect(service.sendGroupMessage('group-chat', '@Worker Agent @Lead Agent 不要偷偷选一个', options)).rejects.toMatchObject({ statusCode: 400 })
+    expect(JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))).toHaveLength(1)
+  })
+
+  it('group chat rejects a stale incarnation and an unapproved roster without creating inboxes', async () => {
+    const config = makeTeamConfig({ name: 'group-chat', leadSessionId: 'session-lead-001' })
+    await writeTeamConfig('group-chat', config)
+    await expect(service.sendGroupMessage('group-chat', '旧窗口', { incarnationId: 'stale' })).rejects.toMatchObject({ statusCode: 409 })
+    const { ensureTeamDraft, replaceTeamPlan, submitTeamPlan, approveTeamPlan } = await import('../../utils/swarm/teamPlanStore.js')
+    const draft = await ensureTeamDraft('group-chat', 'session-lead-001', { providerId: 'fake', modelId: 'fixture' })
+    await expect(service.sendGroupMessage('group-chat', '尚未批准', { incarnationId: teamIncarnationId(config) })).rejects.toMatchObject({ statusCode: 409 })
+    await expect(fs.access(path.join(tmpDir, 'teams', 'group-chat', 'inboxes'))).rejects.toThrow()
+
+    // A roster change after approval cannot smuggle an unapproved member in.
+    const withMember = await replaceTeamPlan('group-chat', { planId: draft.planId, sessionId: draft.sessionId, incarnationId: draft.incarnationId, expectedRevision: draft.revision }, {
+      members: [{ id: 'late', name: 'late-member', agentType: 'general-purpose', prompt: 'x', runtime: { providerId: 'fake', modelId: 'fixture' } }],
+    })
+    const submitted = await submitTeamPlan('group-chat', { planId: withMember.planId, sessionId: withMember.sessionId, incarnationId: withMember.incarnationId, expectedRevision: withMember.revision })
+    await approveTeamPlan('group-chat', { planId: submitted.planId, sessionId: submitted.sessionId, incarnationId: submitted.incarnationId, expectedRevision: submitted.revision }, 'approve', submitted)
+    const after = makeTeamConfig({ name: 'group-chat', leadSessionId: 'session-lead-001' })
+    after.members.push({ agentId: 'intruder', name: 'Intruder', agentType: 'worker', joinedAt: 1, cwd: '/tmp', isActive: true })
+    await writeTeamConfig('group-chat', after)
+    await expect(service.sendGroupMessage('group-chat', '@Intruder 干活', { incarnationId: teamIncarnationId(after) }))
+      .rejects.toMatchObject({ statusCode: 403, code: 'MEMBER_NOT_APPROVED' })
+  })
+
+  it('group chat includes ordinary replies from the addressed turn, not private turns or thinking', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '先聊一下方向', options)
+    const inbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Lead-Agent.json'), 'utf8'))
+    const at = inbox[0].timestamp
+    await writeTranscriptFile('group-fixture', 'session-lead-001', [
+      { uuid: 'old', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '之前的私聊' }] }, timestamp: at },
+      { uuid: 'question', type: 'user', message: { role: 'user', content: [{ type: 'text', text: inbox[0].text }] }, timestamp: at },
+      { uuid: 'answer', type: 'assistant', message: { role: 'assistant', content: [{ type: 'thinking', thinking: '不公开的思考' }, { type: 'text', text: '建议先做桌面群聊' }] }, timestamp: at },
+      { uuid: 'private', type: 'user', message: { role: 'user', content: '私聊问题' }, timestamp: at },
+      { uuid: 'private-answer', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '私聊回答不要混进群' }] }, timestamp: at },
+    ])
+    const snapshot = await service.getWorkbench('group-chat')
+    expect(snapshot.messages.filter(message => message.from !== 'user').map(message => message.text)).toEqual(['建议先做桌面群聊'])
+    await service.sendGroupMessage('group-chat', '@Worker Agent 接着说', options)
+    const workerInbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))
+    expect(workerInbox[0].text).toContain('建议先做桌面群聊')
+    expect(workerInbox[0].text).not.toContain('私聊回答不要混进群')
+    expect(workerInbox[0].text).not.toContain('不公开的思考')
+  })
+
   // --------------------------------------------------------------------------
   // deleteTeam
   // --------------------------------------------------------------------------
@@ -4548,6 +4625,25 @@ describe('Teams API', () => {
       server = null
     }
     await cleanupTmpDir()
+  })
+
+  it('POST group messages validates the boundary and routes once to the host', async () => {
+    const config = makeTeamConfig({ name: 'group-api' })
+    await writeTeamConfig('group-api', config)
+    const endpoint = `${baseUrl}/api/teams/group-api/messages`
+    for (const body of [null, { content: 42 }, { content: 'hello' }, { content: '', incarnationId: teamIncarnationId(config) }]) {
+      const response = await fetch(endpoint, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) })
+      expect(response.status).toBe(400)
+    }
+    const response = await fetch(endpoint, {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ content: 'Hello group', incarnationId: teamIncarnationId(config) }),
+    })
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({ ok: true })
+    const inbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-api', 'inboxes', 'Lead-Agent.json'), 'utf8'))
+    expect(inbox).toHaveLength(1)
+    expect(inbox[0].text).toContain('Hello group')
   })
 
   it('GET /api/teams should return empty list', async () => {

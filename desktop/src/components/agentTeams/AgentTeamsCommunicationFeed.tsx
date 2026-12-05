@@ -351,9 +351,10 @@ function memberDisplayName(member: TeamMember): string {
 }
 
 /**
- * The feed's own mailbox composer. `@` opens the member picker and the picked
- * member receives the text; without a mention the message goes to the whole
- * team, one mailbox write per member — the server has no broadcast endpoint.
+ * The feed's own group-chat composer. `@` opens the member picker and the
+ * picked member receives the text; without a mention the group host answers.
+ * One POST per message — routing and the shared discussion context are the
+ * server's job.
  */
 function CommunicationComposer({
   snapshot,
@@ -382,14 +383,6 @@ function CommunicationComposer({
   }, [members, mentionQuery])
   const active = matches[Math.min(activeIndex, Math.max(0, matches.length - 1))]
 
-  // Longest name first so `@builder-2` is not read as a mention of `builder`.
-  const mentionedMember = useMemo(() => {
-    const byLongestName = [...members].sort(
-      (left, right) => memberDisplayName(right).length - memberDisplayName(left).length,
-    )
-    return byLongestName.find((member) => text.includes(`@${memberDisplayName(member)}`)) ?? null
-  }, [members, text])
-
   const pick = (member: TeamMember) => {
     setText((current) => current.replace(/@([^\s@]*)$/, `@${memberDisplayName(member)} `))
     setActiveIndex(0)
@@ -401,18 +394,12 @@ function CommunicationComposer({
     if (!body || sending) return
     setSending(true)
     setError(null)
-    const targets = mentionedMember ? [mentionedMember] : members
     try {
-      const results = await Promise.allSettled(
-        targets.map((member) => teamsApi.sendMemberMessage(snapshot.team.name, member.agentId, body)),
-      )
-      if (results.some((result) => result.status === 'rejected')) {
-        throw new Error('member delivery failed')
-      }
+      await teamsApi.sendGroupMessage(snapshot.team.name, body, snapshot.team.incarnationId ?? '')
       setText('')
     } catch {
-      // Keep the draft so the send can be retried; members that already took
-      // the message will see it twice if the retry includes them.
+      // Keep the draft so the send can be retried; one delivery means a retry
+      // never duplicates the message into other members' mailboxes.
       setError(t('agentTeams.communication.sendFailed'))
     } finally {
       setSending(false)
@@ -547,6 +534,7 @@ const FeedRow = memo(function FeedRow({
   const time = formatWorkbenchMessageTime(message.timestamp)
   const text = rowDisplayText(message, body, category, t)
   const compact = isCompactRow(body, category)
+  const openMemberSession = useTeamStore((state) => state.openMemberSession)
   const rowProps = {
     'data-testid': `agent-teams-message-${message.id}`,
     'data-find-row': message.id,
@@ -615,7 +603,6 @@ const FeedRow = memo(function FeedRow({
   const recipientParticipant = message.kind === 'direct'
     ? resolveParticipant(message.to, snapshot, 1)
     : null
-  const openMemberSession = useTeamStore((state) => state.openMemberSession)
   const openMember = (participant: MessageParticipant) => {
     if (!participant.member) return
     openMemberSession(participant.member, snapshot.team, snapshot)

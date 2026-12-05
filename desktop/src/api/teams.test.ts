@@ -1,10 +1,11 @@
-import { describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { api } from '@/api/client'
 import { teamsApi } from './teams'
 
 vi.mock('@/api/client', () => ({ api: { get: vi.fn(), patch: vi.fn(), post: vi.fn(), delete: vi.fn() } }))
 
 describe('team member wire contract', () => {
+  beforeEach(() => vi.clearAllMocks())
   it("switches a member's model through its team, never a session route", () => {
     const change = {
       providerId: null, modelId: 'claude-sonnet-4-6', effortLevel: 'high',
@@ -26,5 +27,14 @@ describe('team member wire contract', () => {
     const action = { leadSessionId: 'lead', incarnationId: 'incarnation', expectedRevision: 7, requestId: 'resume-once' }
     teamsApi.resumeRuntime('team / one', action)
     expect(api.post).toHaveBeenCalledWith('/api/teams/team%20%2F%20one/runtime-control/resume', action)
+  })
+
+  it('sends one group message with the roster incarnation, not one POST per member', () => {
+    teamsApi.sendGroupMessage('team / one', 'Hello group', 'incarnation / one')
+    expect(api.post).toHaveBeenCalledTimes(1)
+    expect(api.post).toHaveBeenCalledWith(
+      '/api/teams/team%20%2F%20one/messages',
+      { content: 'Hello group', incarnationId: 'incarnation / one' },
+    )
   })
 })

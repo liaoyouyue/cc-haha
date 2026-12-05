@@ -4,9 +4,9 @@ import { useSettingsStore } from '../../stores/settingsStore'
 import type { TeamMember, TeamWorkbenchSnapshot } from '../../types/team'
 import { AgentTeamsCommunicationFeed } from './AgentTeamsCommunicationFeed'
 
-const sendMemberMessage = vi.hoisted(() => vi.fn())
+const sendGroupMessage = vi.hoisted(() => vi.fn())
 vi.mock('@/api/teams', () => ({
-  teamsApi: { sendMemberMessage },
+  teamsApi: { sendGroupMessage },
 }))
 
 const MEMBERS: TeamMember[] = [
@@ -31,25 +31,19 @@ function composer(): HTMLInputElement {
 
 describe('AgentTeamsCommunicationFeed composer', () => {
   beforeEach(() => {
-    sendMemberMessage.mockReset()
-    sendMemberMessage.mockResolvedValue({ ok: true })
+    sendGroupMessage.mockReset()
+    sendGroupMessage.mockResolvedValue({ ok: true })
     useSettingsStore.setState({ locale: 'en' })
   })
 
-  it('sends plain text to every member when nobody is mentioned', async () => {
+  it('sends one group message to the server when nobody is mentioned', async () => {
     render(<AgentTeamsCommunicationFeed snapshot={snapshot()} />)
 
     fireEvent.change(composer(), { target: { value: 'Wrap up and report' } })
     fireEvent.keyDown(composer(), { key: 'Enter' })
 
-    await waitFor(() => expect(sendMemberMessage).toHaveBeenCalledTimes(3))
-    expect(sendMemberMessage.mock.calls.map((call) => call[1])).toEqual([
-      'lead@team-a', 'builder@team-a', 'builder-2@team-a',
-    ])
-    for (const call of sendMemberMessage.mock.calls) {
-      expect(call[0]).toBe('team-a')
-      expect(call[2]).toBe('Wrap up and report')
-    }
+    await waitFor(() => expect(sendGroupMessage).toHaveBeenCalledTimes(1))
+    expect(sendGroupMessage).toHaveBeenCalledWith('team-a', 'Wrap up and report', expect.any(String))
     await waitFor(() => expect(composer().value).toBe(''))
   })
 
@@ -67,8 +61,8 @@ describe('AgentTeamsCommunicationFeed composer', () => {
     fireEvent.change(composer(), { target: { value: '@builder please review' } })
     fireEvent.keyDown(composer(), { key: 'Enter' })
 
-    await waitFor(() => expect(sendMemberMessage).toHaveBeenCalledTimes(1))
-    expect(sendMemberMessage).toHaveBeenCalledWith('team-a', 'builder@team-a', '@builder please review')
+    await waitFor(() => expect(sendGroupMessage).toHaveBeenCalledTimes(1))
+    expect(sendGroupMessage).toHaveBeenCalledWith('team-a', '@builder please review', expect.any(String))
   })
 
   it('prefers the longest matching mention so @builder-2 does not hit @builder', async () => {
@@ -77,12 +71,12 @@ describe('AgentTeamsCommunicationFeed composer', () => {
     fireEvent.change(composer(), { target: { value: '@builder-2 take task 3' } })
     fireEvent.keyDown(composer(), { key: 'Enter' })
 
-    await waitFor(() => expect(sendMemberMessage).toHaveBeenCalledTimes(1))
-    expect(sendMemberMessage).toHaveBeenCalledWith('team-a', 'builder-2@team-a', '@builder-2 take task 3')
+    await waitFor(() => expect(sendGroupMessage).toHaveBeenCalledTimes(1))
+    expect(sendGroupMessage).toHaveBeenCalledWith('team-a', '@builder-2 take task 3', expect.any(String))
   })
 
   it('keeps the draft and shows an error when delivery fails', async () => {
-    sendMemberMessage.mockRejectedValue(new Error('mailbox unavailable'))
+    sendGroupMessage.mockRejectedValue(new Error('mailbox unavailable'))
     render(<AgentTeamsCommunicationFeed snapshot={snapshot()} />)
 
     fireEvent.change(composer(), { target: { value: 'status?' } })

@@ -19,6 +19,7 @@ import { readMemberFailure } from '../../utils/swarm/turnFailure.js'
 import { unescapeXmlAttr } from '../../utils/xml.js'
 import {
   MAILBOX_HISTORY_SUFFIX,
+  getInboxPath,
   readMailboxHistoryAtPath,
   writeToMailbox,
 } from '../../utils/teammateMailbox.js'
@@ -40,6 +41,8 @@ import {
 import type { TaskListLifecycleState } from '../../utils/tasks.js'
 import { cleanupTeamDirectories } from '../../utils/swarm/teamHelpers.js'
 import { parseMemberCommand, unsupportedMemberCommandReason } from '../../utils/swarm/memberCommand.js'
+import { readTeamPlan } from '../../utils/swarm/teamPlanStore.js'
+import { formatTeamChatMessage, parseTeamChatMessage } from '../../utils/swarm/teamChat.js'
 import type { TaskInfo } from './taskService.js'
 import { powerActivityClock } from './powerActivityClock.js'
 import {
@@ -1933,6 +1936,85 @@ export class TeamService {
     }
   }
 
+  async sendGroupMessage(
+    teamName: string,
+    content: string,
+    options: { incarnationId: string },
+  ): Promise<void> {
+    const text = content.trim()
+    if (!text || text.length > 32_000) throw ApiError.badRequest('A group message of at most 32000 characters is required')
+    this.pendingMemberMessages += 1
+    powerActivityClock.changed()
+    try {
+      await withTaskListLifecycleLock(getCanonicalTeamTaskListId(teamName), async () => {
+        const config = await this.loadTeamConfig(teamName)
+        if (teamIncarnationId(config) !== options.incarnationId) throw new ApiError(409, 'Team changed; reopen the current group', 'TEAM_CHANGED')
+        const plan = await readTeamPlan(teamName)
+        if (plan && (!plan.approvedSnapshot || !['running', 'launching'].includes(plan.state))) {
+          throw new ApiError(409, 'Approve the team roster before chatting', 'TEAM_NOT_APPROVED')
+        }
+        let target = config.members.find(member => member.agentId === config.leadAgentId)
+        let body = text
+        if (text.startsWith('@')) {
+          target = [...config.members].sort((left, right) => right.name.length - left.name.length).find(member => (
+            text.startsWith(`@${member.name}`) && /^(?:\s|[，。！？,:!?]|$)/.test(text.slice(member.name.length + 1))
+          ))
+          if (!target) throw ApiError.badRequest('Unknown @member; choose a member from this group')
+          body = text.slice(target.name.length + 1).trim()
+          if (body.startsWith('@')) throw ApiError.badRequest('Address one group member at a time')
+        }
+        if (!target) throw ApiError.notFound('The group host is not available')
+        if (plan?.approvedSnapshot) {
+          const approved = plan.approvedSnapshot.members.some(member => member.name === target!.name)
+          if (!approved) throw new ApiError(403, `${target.name} was not approved for this team`, 'MEMBER_NOT_APPROVED')
+        }
+        if (!body) throw ApiError.badRequest('Message content is required after @member')
+        const command = parseMemberCommand(body)
+        const unsupported = command && unsupportedMemberCommandReason(command)
+        if (unsupported) throw new ApiError(400, unsupported, 'MEMBER_COMMAND_UNSUPPORTED')
+        const messages = await this.readGroupChatMessages(config)
+        // ponytail: 只附最近十二条、每条两千字；长讨论需要时再按模型上下文预算裁剪。
+        const context = messages.filter(message => message.kind !== 'system' && (message.from !== 'user' || message.id.startsWith('mailbox:team-chat:')))
+          .slice(-12).map(message => ({ from: message.from, text: message.text.slice(0, 2_000) }))
+        const id = `team-chat:${crypto.randomUUID()}`
+        const delivered = await writeToMailbox(target.name, {
+          id, from: 'user', timestamp: new Date().toISOString(),
+          text: formatTeamChatMessage({ id, content: text }, context),
+        }, teamName)
+        if (!delivered) throw new ApiError(503, 'Could not deliver the group message. Try again.', 'MAILBOX_UNAVAILABLE')
+      })
+    } finally {
+      this.pendingMemberMessages -= 1
+      powerActivityClock.changed()
+    }
+  }
+
+  private async readGroupChatMessages(config: TeamFileRaw): Promise<TeamWorkbenchMessage[]> {
+    const messages = await this.readWorkbenchMessages(config.name)
+    const groupMessages = new Map(messages.filter(message => message.id.startsWith('mailbox:team-chat:')).map(message => [message.id.slice('mailbox:'.length), message]))
+    if (groupMessages.size === 0) return messages
+    const recipients = new Set([...groupMessages.values()].flatMap(message => message.recipients))
+    for (const member of config.members) {
+      if (!recipients.has(path.basename(getInboxPath(member.name, config.name), '.json'))) continue
+      const transcript = await this.getMemberTranscript(config.name, member.agentId)
+      let turn: TeamWorkbenchMessage | undefined
+      for (const entry of transcript) {
+        const text = typeof entry.content === 'string' ? entry.content : Array.isArray(entry.content)
+          ? entry.content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n') : ''
+        if (entry.type === 'user') {
+          const request = parseTeamChatMessage(text)
+          turn = request ? groupMessages.get(request.id) : undefined
+        } else if (entry.type === 'assistant' && turn && text.trim()) {
+          messages.push({
+            id: `${turn.id}:reply:${entry.id}`, from: member.name, to: '*', recipients: [], kind: 'broadcast', text,
+            timestamp: entry.timestamp,
+          })
+        }
+      }
+    }
+    return messages.sort((left, right) => left.timestamp.localeCompare(right.timestamp) || left.id.localeCompare(right.id))
+  }
+
   private async writeMemberMessage(teamName: string, agentId: string, text: string): Promise<void> {
     const config = await this.loadTeamConfig(teamName)
     const recipientName = await this.resolveMemberName(
@@ -2007,7 +2089,7 @@ export class TeamService {
           }
           return left.id.localeCompare(right.id)
         })
-      const messages = await this.readWorkbenchMessages(name)
+      const messages = await this.readGroupChatMessages(config)
       const canonical = JSON.stringify({ team, tasks, messages })
 
       const snapshot: TeamWorkbenchSnapshot = {
@@ -2688,10 +2770,12 @@ export class TeamService {
     const recipients = Array.from(message.recipients).sort()
     let protocolType: string | undefined
     let taskId: string | undefined
-    let text = message.text
+    let text = id.startsWith('mailbox:team-chat:')
+      ? parseTeamChatMessage(message.text)?.content ?? message.text
+      : message.text
 
     try {
-      const structured = JSON.parse(message.text) as Record<string, unknown>
+      const structured = JSON.parse(text) as Record<string, unknown>
       if (typeof structured.type === 'string') protocolType = structured.type
       if (typeof structured.taskId === 'string') taskId = structured.taskId
       if (typeof structured.subject === 'string') text = structured.subject

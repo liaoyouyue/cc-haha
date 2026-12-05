@@ -146,6 +146,14 @@ export const teamsApi = {
     )
   },
 
+  /** One group-chat delivery: the server routes it (host, or the @mentioned member). */
+  sendGroupMessage(teamName: string, content: string, incarnationId: string) {
+    return api.post<{ ok: true }>(
+      `/api/teams/${encodeURIComponent(teamName)}/messages`,
+      { content, incarnationId },
+    )
+  },
+
   /**
    * Saves a paused member's model through its own team and CLI identity.
    * Saving does not resume it. Never route this through the session runtime.
