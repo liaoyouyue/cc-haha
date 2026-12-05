@@ -76,7 +76,7 @@ export function withAgentTeamRosterRequest(roster: AgentTeamRosterEntry[], conte
     .map(entry => (entry.model ? `${entry.role} (model: ${entry.model})` : entry.role))
     .join(', ')
   const instruction = roster.length > 0
-    ? `Use an Agent Team with exactly this roster: ${people}. Do not add or drop members and do not invent tasks. The message below opens a group chat: discuss it with the members, and only create or split tasks when the user explicitly asks for work to be done.`
+    ? `Use an Agent Team with exactly this roster: ${people}. Do not add or drop members. Create the team now with TeamCreate and submit a TeamPlan with an empty task list for the user to approve — do not ask whether to begin, do not describe a plan instead of calling the tools, and do not split the message into tasks. After the user approves, discuss the message below in the group chat; create tasks only if the user explicitly asks for work to be done.`
     : AGENT_TEAM_REQUEST_INSTRUCTION
   const block = `${OPEN_TAG}\n${instruction}\n${CLOSE_TAG}`
   return content ? `${block}\n\n${content}` : block
