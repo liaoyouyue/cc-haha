@@ -422,7 +422,9 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
   const sessionSlashCommandCount = sessionState?.slashCommands.length ?? 0
   // Chat-first on the main page: a live team shows its group chat inline,
   // WeChat style, without opening the workbench tab.
-  const [teamChatOpen, setTeamChatOpen] = useState(true)
+  // Group chat as a full conversation view (not a box inside the chat) — the
+  // strip button opens it; 回到对话 returns to the normal assistant chat.
+  const [teamChatFull, setTeamChatFull] = useState(false)
   const agentTeamsSnapshots = useTeamStore((s) => activeTabId
     ? s.workbenchesBySession[activeTabId]?.snapshots
     : undefined)
@@ -1047,29 +1049,16 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
                   ) : null}
                   {agentTeamsSnapshot && !endedBeforeAnyMemberJoined(agentTeamsSnapshot) && !isLean && !showRightPanel ? (
                     <div className="mt-2 min-w-0" data-testid="main-page-team-chat">
-                      {teamChatOpen ? (
-                        <div className="relative h-[280px] overflow-hidden rounded-[var(--radius-card-inner)] border border-[var(--color-border)]">
-                          <AgentTeamsCommunicationFeed snapshot={agentTeamsSnapshot} fill />
-                          <button
-                            type="button"
-                            aria-label={t('agentTeams.communication.close')}
-                            onClick={() => setTeamChatOpen(false)}
-                            className="absolute right-2 top-2 z-[var(--z-raised)] rounded-[var(--radius-xs)] border border-[var(--color-border)] bg-[var(--color-surface)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-tertiary)] hover:text-[var(--color-text-primary)]"
-                          >
-                            {t('agentTeams.communication.collapse')}
-                          </button>
-                        </div>
-                      ) : (
-                        <button
-                          type="button"
-                          data-testid="main-page-team-chat-open"
-                          onClick={() => setTeamChatOpen(true)}
-                          className="inline-flex items-center gap-1.5 rounded-[var(--radius-card-inner)] border border-[var(--color-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
-                        >
-                          <UsersRound size={12} strokeWidth={1.75} aria-hidden="true" />
-                          {t('agentTeams.communication.title')}
-                        </button>
-                      )}
+                      <button
+                        type="button"
+                        data-testid="main-page-team-chat-open"
+                        onClick={() => setTeamChatFull(true)}
+                        aria-pressed={teamChatFull}
+                        className="inline-flex items-center gap-1.5 rounded-[var(--radius-card-inner)] border border-[var(--color-border)] px-2.5 py-1 text-[11px] font-medium text-[var(--color-text-secondary)] hover:bg-[var(--color-surface-hover)]"
+                      >
+                        <UsersRound size={12} strokeWidth={1.75} aria-hidden="true" />
+                        {t('agentTeams.communication.title')}
+                      </button>
                     </div>
                   ) : null}
                 </SessionChatHeader>
@@ -1077,6 +1066,28 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
 
               {/* The chat stays mounted under 轨迹 so its scroll position, measured heights and draft survive the switch. */}
               <div className={showTrajectory ? 'hidden' : 'contents'}>
+                {/* Group chat fills the conversation pane — the same big surface as
+                    the normal chat — instead of a small box inside a box. The
+                    MessageList stays mounted (hidden) so its scroll state survives. */}
+                {teamChatFull && agentTeamsSnapshot && !endedBeforeAnyMemberJoined(agentTeamsSnapshot) && !showRightPanel ? (
+                  <div className="flex min-h-0 flex-1 flex-col" data-testid="session-team-chat-full">
+                    <div className="flex shrink-0 items-center justify-between px-6 pt-2">
+                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                        <UsersRound size={12} strokeWidth={1.75} aria-hidden="true" />
+                        {agentTeamsSnapshot.team.name}
+                      </span>
+                      <button
+                        type="button"
+                        data-testid="main-page-team-chat-close"
+                        onClick={() => setTeamChatFull(false)}
+                        className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] px-2 py-1 text-[11px] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)]"
+                      >
+                        {t('agentTeams.communication.backToChat')}
+                      </button>
+                    </div>
+                    <AgentTeamsCommunicationFeed snapshot={agentTeamsSnapshot} fill />
+                  </div>
+                ) : null}
                 {isHistoryLoading ? (
                   <div className="flex flex-1 items-center justify-center p-8">
                     <LoadingState label={t('common.loading')} variant="inline" size="md" />
@@ -1087,7 +1098,7 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
                   </div>
                 ) : (
                   <TrajectoryLinkContext.Provider value={isMobileLayout ? null : trajectoryLink}>
-                    <MessageList sessionId={activeTabId ?? undefined} visible={active && !showTrajectory && !isWorkspaceFull}
+                    <MessageList sessionId={activeTabId ?? undefined} visible={active && !showTrajectory && !isWorkspaceFull && !teamChatFull}
                       compact={showRightPanel} mobileLayout={isMobileLayout} decisionsInComposer={isMobileLayout} />
                   </TrajectoryLinkContext.Provider>
                 )}

@@ -4118,6 +4118,7 @@ export const jp: Record<TranslationKey, string> = {
   'agentTeams.task.reconstructedOwner': '推定担当',
   'agentTeams.communication.open': '通信パネルを開く',
   'agentTeams.communication.close': '通信パネルを閉じる',
+  'agentTeams.communication.backToChat': 'チャットに戻る',
   'agentTeams.communication.backToFeed': '通信一覧に戻る',
   'agentTeams.inspector.independentContext': '{role} · 独立コンテキスト',
   'agentTeams.inspector.current': '現在',

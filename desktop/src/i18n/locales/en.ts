@@ -4117,6 +4117,7 @@ Row 9, all 8 cells: continuing from straight down, turning left through lower-le
   'agentTeams.task.reconstructedOwner': 'Reconstructed owner',
   'agentTeams.communication.open': 'Open communication panel',
   'agentTeams.communication.close': 'Close communication panel',
+  'agentTeams.communication.backToChat': 'Back to chat',
   'agentTeams.communication.backToFeed': 'Back to communication',
   'agentTeams.inspector.independentContext': '{role} · independent context',
   'agentTeams.inspector.current': 'Current',

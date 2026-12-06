@@ -4120,6 +4120,7 @@ export const kr: Record<TranslationKey, string> = {
   'agentTeams.task.reconstructedOwner': '추정 담당자',
   'agentTeams.communication.open': '통신 패널 열기',
   'agentTeams.communication.close': '통신 패널 닫기',
+  'agentTeams.communication.backToChat': '채팅으로 돌아가기',
   'agentTeams.communication.backToFeed': '통신 목록으로',
   'agentTeams.inspector.independentContext': '{role} · 독립 컨텍스트',
   'agentTeams.inspector.current': '현재',

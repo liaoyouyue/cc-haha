@@ -4115,6 +4115,7 @@ export const zh: Record<TranslationKey, string> = {
   'agentTeams.task.reconstructedOwner': '推断负责人',
   'agentTeams.communication.open': '展开通讯面板',
   'agentTeams.communication.close': '收起通讯面板',
+  'agentTeams.communication.backToChat': '回到对话',
   'agentTeams.communication.backToFeed': '返回通讯流',
   'agentTeams.inspector.independentContext': '{role} · 独立上下文',
   'agentTeams.inspector.current': '当前',
