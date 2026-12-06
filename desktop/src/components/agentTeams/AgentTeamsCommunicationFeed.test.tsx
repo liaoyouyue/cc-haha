@@ -8,15 +8,8 @@ import { useTeamStore } from '@/stores/teamStore'
 import { teamsApi } from '@/api/teams'
 import type { TeamMember, TeamWorkbenchMessage, TeamWorkbenchSnapshot } from '../../types/team'
 import { AgentTeamsCommunicationFeed } from './AgentTeamsCommunicationFeed'
-import { formatWorkbenchMessageTime } from './agentTeamsModel'
 import { REVEAL_PAGE_SIZE } from './useProgressiveReveal'
 
-// Every mounted row formats its time once per render, which makes the spy a
-// count of row renders.
-vi.mock('./agentTeamsModel', async (importOriginal) => {
-  const actual = await importOriginal<typeof import('./agentTeamsModel')>()
-  return { ...actual, formatWorkbenchMessageTime: vi.fn(actual.formatWorkbenchMessageTime) }
-})
 
 function message(overrides: Partial<TeamWorkbenchMessage> & { id: string }): TeamWorkbenchMessage {
   return {
