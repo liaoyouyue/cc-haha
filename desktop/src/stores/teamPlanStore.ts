@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { ApiError } from '@/api/client'
+import { ApiError, apiErrorCode } from '@/api/client'
 import { teamPlansApi, type TeamPlanAction, type TeamPlanEdits } from '@/api/teamPlans'
 import type { TeamPlanRecord } from '../../../src/shared/teamPlan'
 
@@ -10,6 +10,8 @@ export type TeamPlanEntry = {
   loading: boolean
   busy: boolean
   error: string | null
+  /** The server's error code, so the UI can say what went wrong in the user's language. */
+  errorCode?: string
   conflict: boolean
 }
 const EMPTY: TeamPlanEntry = { plan: null, loading: false, busy: false, error: null, conflict: false }
@@ -57,7 +59,12 @@ export const useTeamPlanStore = create<TeamPlanState>((set, get) => {
     bySession: { ...state.bySession, [id]: fn(state.bySession[id] ?? EMPTY) },
   }))
   const fail = async (id: string, error: unknown) => {
-    update(id, entry => ({ ...entry, busy: false, error: error instanceof Error ? error.message : String(error) }))
+    update(id, entry => ({
+      ...entry,
+      busy: false,
+      error: error instanceof Error ? error.message : String(error),
+      errorCode: error instanceof ApiError ? apiErrorCode(error) : undefined,
+    }))
     if (error instanceof ApiError && error.status === 409) {
       await reads.get(id)
       await get().refresh(id)

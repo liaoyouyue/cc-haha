@@ -1,5 +1,16 @@
 export type TeamChatMessage = { id: string; content: string }
 
+/**
+ * Who sent a `<teammate-message>` block, or null when the text is not one.
+ * The sender decides what a message means: `user` is a private message to the
+ * member, while `task-list` and friends are runtime instructions that arrive
+ * between a group question and its answer.
+ */
+export function teammateSender(text: string): string | null {
+  const match = /<teammate-message\b[^>]*\bteammate_id="([^"]*)"/.exec(text)
+  return match?.[1] ?? null
+}
+
 export function parseTeamChatMessage(text: string): TeamChatMessage | null {
   const match = /<team-chat-message>([\s\S]*?)<\/team-chat-message>/.exec(text)
   if (!match) return null

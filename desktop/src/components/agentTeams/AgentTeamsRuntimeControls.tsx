@@ -19,6 +19,7 @@ import type { SelectableEffortLevel } from '@/types/settings'
 import type { TeamDetail, TeamMember } from '@/types/team'
 import { normalizeModelReasoningEffort } from '../../../../src/shared/modelReasoning'
 import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
+import { teamErrorText } from '@/components/agentTeams/agentTeamsModel'
 import type { TeamRuntimeControlView } from '../../../../src/shared/teamRuntimeControl'
 
 const STATE_LABELS: Record<TeamRuntimeControlView['status'], TranslationKey> = {
@@ -96,7 +97,7 @@ export function AgentTeamsRuntimeControls({ team, readOnly = false }: { team: Te
   const canResume = (control.status === 'paused' || control.status === 'partial') && !entry.busy && !entry.pauseRequested && !entry.error
   const canPause = !entry.pauseRequested && status !== 'pausing' && status !== 'paused'
   const errors = [...new Set([
-    entry.error, control.error,
+    teamErrorText(entry.errorCode, entry.error, t), control.error,
     ...control.members.map(member => member.error ? `${teamRoleLabel(member.name) || member.name}: ${member.error}` : null),
   ].filter((message): message is string => Boolean(message)))]
   const changedMembers = editableMembers.filter(member => drafts[member.agentId] && !sameRuntime(runtimeOf(member), drafts[member.agentId]!))

@@ -1772,7 +1772,7 @@ export const useTeamStore = create<TeamStore>((set, get) => ({
     ])
 
     try {
-      await teamsApi.sendMemberMessage(team.name, member.agentId, content)
+      await teamsApi.sendMemberMessage(team.name, member.agentId, content, team.incarnationId)
       const currentTeam = get().getTeamByMemberSessionId(sessionId)
       const currentMember = get().getMemberBySessionId(sessionId)
       const snapshot = currentTeam

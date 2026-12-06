@@ -4543,6 +4543,22 @@ describe('TeamService', () => {
     expect(workerInbox[0].text).not.toContain('不公开的思考')
   })
 
+  it('group chat keeps the answer when a runtime instruction lands between question and answer', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '先聊一下方向', options)
+    const inbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Lead-Agent.json'), 'utf8'))
+    const at = inbox[0].timestamp
+    await writeTranscriptFile('group-fixture', 'session-lead-001', [
+      { uuid: 'question', type: 'user', message: { role: 'user', content: [{ type: 'text', text: inbox[0].text }] }, timestamp: at },
+      { uuid: 'runtime', type: 'user', message: { role: 'user', content: [{ type: 'text', text: '<teammate-message teammate_id="task-list">\nTask #1 assigned to you is now ready.\n</teammate-message>' }] }, timestamp: new Date(Date.parse(at) + 1000).toISOString() },
+      { uuid: 'answer', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '根因在这里。' }] }, timestamp: new Date(Date.parse(at) + 2000).toISOString() },
+    ])
+    const snapshot = await service.getWorkbench('group-chat')
+    expect(snapshot.messages.filter(message => message.from !== 'user').map(message => message.text)).toEqual(['根因在这里。'])
+  })
+
   it('group chat accepts a case-insensitive mention and a CJK name with no separating space', async () => {
     const config = makeTeamConfig({ name: 'group-chat' })
     await writeTeamConfig('group-chat', config)

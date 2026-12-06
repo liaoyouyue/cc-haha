@@ -139,10 +139,10 @@ export const teamsApi = {
     )
   },
 
-  sendMemberMessage(teamName: string, agentId: string, content: string) {
+  sendMemberMessage(teamName: string, agentId: string, content: string, incarnationId?: string) {
     return api.post<{ ok: true }>(
       `/api/teams/${encodeURIComponent(teamName)}/members/${encodeURIComponent(agentId)}/messages`,
-      { content },
+      { content, ...(incarnationId ? { incarnationId } : {}) },
     )
   },
 

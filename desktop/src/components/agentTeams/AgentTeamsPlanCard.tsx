@@ -18,7 +18,7 @@ import { CLAUDE_OFFICIAL_PROVIDER_ID } from '@/constants/openaiOfficialProvider'
 import { getBundledPresetReasoningProviderKind } from '@/config/providerPresets'
 import { getProviderModelCapabilityOverride } from '@/lib/runtimeSelection'
 import type { SelectableEffortLevel } from '@/types/settings'
-import { memberLabel } from '@/components/agentTeams/agentTeamsModel'
+import { memberLabel, teamErrorText } from '@/components/agentTeams/agentTeamsModel'
 import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
 import { normalizeModelReasoningEffort } from '../../../../src/shared/modelReasoning'
 import { isValidTeamMemberName, type TeamPlanRecord, type TeamPlanRuntime, type TeamPlanMember } from '../../../../src/shared/teamPlan'
@@ -265,7 +265,7 @@ export function AgentTeamsPlanCard({ sessionId }: { sessionId: string }) {
           </div>
           {/* A member that crashed while starting reports its own output, line by line. */}
           {plan.launch?.error && <p role="alert" data-testid="team-plan-launch-error" className="scrollbar-autohide mb-4 max-h-48 overflow-y-auto whitespace-pre-wrap text-sm text-[var(--color-error)]">{plan.launch.error}</p>}
-          {entry.error && <p role="alert" className="mb-4 text-sm text-[var(--color-error)]">{entry.error}</p>}
+          {entry.error && <p role="alert" className="mb-4 text-sm text-[var(--color-error)]">{teamErrorText(entry.errorCode, entry.error, t)}</p>}
           {plan.state === 'review_pending' && invalidNames.length > 0 && <p role="alert" className="mb-4 text-sm text-[var(--color-error)]">{t('teamPlan.invalidMemberNames', { names: invalidNames.join(', ') })}</p>}
           {entry.conflict && <div role="alert" className="v6c-ring-waiting mb-4 space-y-2 rounded-[var(--radius-card-inner)] bg-[var(--color-warning-container)] p-3 text-[var(--color-on-warning-container)]">
             <p>{t('teamPlan.conflict')}</p>

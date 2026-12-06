@@ -194,9 +194,9 @@ export async function handleTeamsApi(
       segments[5] === 'messages'
     ) {
       const agentId = decodeURIComponent(segments[4])
-      let body: { content?: string; leadSessionId?: string }
+      let body: { content?: string; leadSessionId?: string; incarnationId?: string }
       try {
-        body = (await req.json()) as { content?: string; leadSessionId?: string }
+        body = (await req.json()) as { content?: string; leadSessionId?: string; incarnationId?: string }
       } catch {
         throw ApiError.badRequest('Invalid JSON body')
       }
@@ -210,6 +210,9 @@ export async function handleTeamsApi(
         body.content ?? '',
         {
           ...(leadSessionId ? { leadSessionId } : {}),
+          ...(typeof body.incarnationId === 'string' && body.incarnationId
+            ? { incarnationId: body.incarnationId }
+            : {}),
           ...(isAntigravitySwarmTeamName(teamName)
             ? { startLeader: id => ensureCliSessionStartedForControl(id, requestUrl) }
             : {}),

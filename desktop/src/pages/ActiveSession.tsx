@@ -1047,7 +1047,7 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
                       )}
                     />
                   ) : null}
-                  {agentTeamsSnapshot && !endedBeforeAnyMemberJoined(agentTeamsSnapshot) && !isLean && !showRightPanel ? (
+                  {agentTeamsSnapshot && !endedBeforeAnyMemberJoined(agentTeamsSnapshot) && !isLean && !showRightPanel && !teamChatFull ? (
                     <div className="mt-2 min-w-0" data-testid="main-page-team-chat">
                       <button
                         type="button"
@@ -1065,29 +1065,7 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
               )}
 
               {/* The chat stays mounted under 轨迹 so its scroll position, measured heights and draft survive the switch. */}
-              <div className={showTrajectory ? 'hidden' : 'contents'}>
-                {/* Group chat fills the conversation pane — the same big surface as
-                    the normal chat — instead of a small box inside a box. The
-                    MessageList stays mounted (hidden) so its scroll state survives. */}
-                {teamChatFull && agentTeamsSnapshot && !endedBeforeAnyMemberJoined(agentTeamsSnapshot) && !showRightPanel ? (
-                  <div className="flex min-h-0 flex-1 flex-col" data-testid="session-team-chat-full">
-                    <div className="flex shrink-0 items-center justify-between px-6 pt-2">
-                      <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-text-secondary)]">
-                        <UsersRound size={12} strokeWidth={1.75} aria-hidden="true" />
-                        {agentTeamsSnapshot.team.name}
-                      </span>
-                      <button
-                        type="button"
-                        data-testid="main-page-team-chat-close"
-                        onClick={() => setTeamChatFull(false)}
-                        className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] px-2 py-1 text-[11px] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)]"
-                      >
-                        {t('agentTeams.communication.backToChat')}
-                      </button>
-                    </div>
-                    <AgentTeamsCommunicationFeed snapshot={agentTeamsSnapshot} fill />
-                  </div>
-                ) : null}
+              <div className={showTrajectory || teamChatFull ? 'hidden' : 'contents'}>
                 {isHistoryLoading ? (
                   <div className="flex flex-1 items-center justify-center p-8">
                     <LoadingState label={t('common.loading')} variant="inline" size="md" />
@@ -1098,11 +1076,32 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
                   </div>
                 ) : (
                   <TrajectoryLinkContext.Provider value={isMobileLayout ? null : trajectoryLink}>
-                    <MessageList sessionId={activeTabId ?? undefined} visible={active && !showTrajectory && !isWorkspaceFull && !teamChatFull}
+                    <MessageList sessionId={activeTabId ?? undefined} visible={active && !showTrajectory && !isWorkspaceFull}
                       compact={showRightPanel} mobileLayout={isMobileLayout} decisionsInComposer={isMobileLayout} />
                   </TrajectoryLinkContext.Provider>
                 )}
               </div>
+              {/* Group chat fills the conversation pane — the same big surface as
+                  the normal chat — instead of a small box inside a box. */}
+              {teamChatFull && agentTeamsSnapshot && !endedBeforeAnyMemberJoined(agentTeamsSnapshot) && !showRightPanel ? (
+                <div className="flex min-h-0 flex-1 flex-col" data-testid="session-team-chat-full">
+                  <div className="flex shrink-0 items-center justify-between px-6 pt-2">
+                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-text-secondary)]">
+                      <UsersRound size={12} strokeWidth={1.75} aria-hidden="true" />
+                      {agentTeamsSnapshot.team.description || agentTeamsSnapshot.team.name}
+                    </span>
+                    <button
+                      type="button"
+                      data-testid="main-page-team-chat-close"
+                      onClick={() => setTeamChatFull(false)}
+                      className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] px-2 py-1 text-[11px] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)]"
+                    >
+                      {t('agentTeams.communication.backToChat')}
+                    </button>
+                  </div>
+                  <AgentTeamsCommunicationFeed snapshot={agentTeamsSnapshot} fill />
+                </div>
+              ) : null}
               {trajectoryOpened && activeTabId && !isMobileLayout ? (
                 <div className={showTrajectory ? 'flex min-h-0 flex-1 flex-col' : 'hidden'} data-testid="session-trajectory-panel">
                   <Suspense fallback={<LoadingState label={t('common.loading')} variant="inline" size="md" className="flex-1" />}>
@@ -1141,7 +1140,7 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
           {active && activeTabId && (
             <div
               data-testid="session-decision-dock"
-              className={`${showTrajectory ? 'hidden' : ''} min-h-0 shrink-0 ${isMobileLayout ? 'px-3' : showRightPanel ? 'px-4' : 'px-6'}`}
+              className={`${showTrajectory || teamChatFull ? 'hidden' : ''} min-h-0 shrink-0 ${isMobileLayout ? 'px-3' : showRightPanel ? 'px-4' : 'px-6'}`}
             >
               <div className="mx-auto w-full min-w-0 max-w-[var(--chat-content-max-width)] max-h-[min(45dvh,440px)] space-y-2 overflow-y-auto overscroll-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden">
                 <AgentTeamsPlanCard key={activeTabId} sessionId={activeTabId} />
@@ -1158,10 +1157,10 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
             unmounted, so the draft survives; Stop moves to the 轨迹 toolbar and
             a waiting card marks 对话.
           */}
-          <div className={showTrajectory ? 'hidden' : 'contents'} data-testid="session-composer-slot">
+          <div className={showTrajectory || teamChatFull ? 'hidden' : 'contents'} data-testid="session-composer-slot">
             <ChatInput
               sessionId={activeTabId ?? undefined}
-              visible={active && !showTrajectory}
+              visible={active && !showTrajectory && !teamChatFull}
               variant={isEmpty && !showRightPanel ? 'hero' : 'default'}
               compact={showRightPanel}
             />

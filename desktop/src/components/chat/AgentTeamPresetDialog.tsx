@@ -76,7 +76,13 @@ export function AgentTeamPresetDialog({
     setDraft(current => current.map((row, i) => (i === index ? { ...row, runtime } : row)))
   }
 
+  // Two members with the same name would share a mailbox.
+  const duplicateLabels = draft
+    .map(row => row.label.trim())
+    .filter((label, index, all) => label.length > 0 && all.indexOf(label) !== index)
+
   const confirmRoster = () => {
+    if (duplicateLabels.length > 0) return
     onPickRoster(draft.map(row => ({
       role: row.role,
       label: row.label.trim() || teamRoleLabel(row.role),
@@ -194,12 +200,17 @@ export function AgentTeamPresetDialog({
               type="button"
               data-testid="agent-team-start-group"
               onClick={confirmRoster}
-              disabled={draft.length === 0}
+              disabled={draft.length === 0 || duplicateLabels.length > 0}
               className="mt-3 inline-flex h-9 w-full items-center justify-center gap-1.5 rounded-[var(--radius-control)] bg-[var(--color-primary)] text-[13px] font-semibold text-[var(--color-on-primary)] outline-none transition-colors hover:bg-[var(--color-primary-container)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] disabled:cursor-not-allowed disabled:opacity-50"
             >
               <Users size={14} strokeWidth={1.75} aria-hidden="true" />
               {t('agentTeams.preset.startGroup')}
             </button>
+            {duplicateLabels.length > 0 ? (
+              <p role="alert" className="mt-1.5 text-[11px] text-[var(--color-error)]">
+                {t('agentTeams.preset.duplicateName', { names: [...new Set(duplicateLabels)].join('、') })}
+              </p>
+            ) : null}
           </div>
         </div>
       )}

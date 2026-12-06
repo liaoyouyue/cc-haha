@@ -88,6 +88,12 @@ export class ApiError extends Error {
   }
 }
 
+/** The server's machine-readable error code, when it sent one. */
+export function apiErrorCode(error: ApiError): string | undefined {
+  const code = (error.body as { error?: unknown })?.error
+  return typeof code === 'string' ? code : undefined
+}
+
 /**
  * Chromium turns a response body larger than V8's maximum string length
  * (2^29 - 24 = 536,870,888 characters) into an *empty* string rather than

@@ -23,9 +23,11 @@ export function teamRoleLabel(role: string | undefined): string {
  * Every spelling that may address a member in an @mention: the member's own
  * name plus the Chinese label of its role. Only the built-in roles get an
  * alias — an arbitrary role string is not an address, it would swallow the
- * prefix of a longer name.
+ * prefix of a longer name. When two members share a role the alias would be
+ * ambiguous, so the name alone addresses them.
  */
 export function teamMemberAliases(name: string, role: string | undefined): string[] {
   const label = role ? TEAM_ROLE_LABELS[role] : undefined
-  return label && label !== name ? [name, label] : [name]
+  if (!label || label === name) return [name]
+  return [name, label]
 }

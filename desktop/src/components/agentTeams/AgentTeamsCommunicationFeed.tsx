@@ -3,6 +3,7 @@ import { ArrowRight, ArrowUp, Megaphone, MessageSquare, Pin, PinOff, Settings2, 
 import type { LucideIcon } from 'lucide-react'
 import { IconButton } from '@/components/ui/IconButton'
 import { teamsApi } from '@/api/teams'
+import { ApiError } from '@/api/client'
 import { useTeamStore } from '@/stores/teamStore'
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer'
 import { useTranslation, type TranslationKey } from '../../i18n'
@@ -389,6 +390,12 @@ export function AgentTeamsCommunicationFeed({
 
       {snapshot.team.members.length > 0 && !snapshot.deletedAt ? (
         <CommunicationComposer snapshot={snapshot} t={t} />
+      ) : snapshot.team.members.length > 0 ? (
+        // The team is gone: say so instead of leaving the user with no input
+        // box and no reason.
+        <p className="shrink-0 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2.5 text-[11px] text-[var(--color-text-tertiary)]">
+          {t('agentTeams.communication.teamEnded')}
+        </p>
       ) : null}
     </section>
   )
@@ -400,11 +407,12 @@ function memberDisplayName(member: TeamMember): string {
 }
 
 /**
- * The Chinese label of a member: the label of its role when it has one, so
- * `team-debugger` reads as 排错员. Names the user chose pass through.
+ * The Chinese label of a member: the member's own name (the user names them
+ * in Chinese), and the role label only for members the model named in English.
  */
 function localizeMemberName(member: TeamMember): string {
-  return teamRoleLabel(member.agentType) || memberDisplayName(member)
+  const name = memberDisplayName(member).trim()
+  return name || teamRoleLabel(member.agentType) || member.role || ''
 }
 
 /**
@@ -414,6 +422,26 @@ function localizeMemberName(member: TeamMember): string {
 function localizedParticipantName(value: string, snapshot: TeamWorkbenchSnapshot): string {
   const { member } = resolveTeamMemberIdentity(snapshot.team, value)
   return localizeMemberName(member)
+}
+
+/**
+ * The server answers with a code for every refusal the user can act on. Show
+ * what actually went wrong instead of one generic failure.
+ */
+function groupChatErrorText(error: unknown, t: TranslationFn): string {
+  const code = error instanceof ApiError
+    ? (typeof (error.body as { error?: unknown })?.error === 'string'
+      ? String((error.body as { error?: unknown }).error)
+      : '')
+    : ''
+  switch (code) {
+    case 'TEAM_NOT_RUNNING': return t('agentTeams.communication.errTeamStopped')
+    case 'TEAM_NOT_APPROVED': return t('agentTeams.communication.errTeamNotApproved')
+    case 'MEMBER_NOT_APPROVED': return t('agentTeams.communication.errMemberNotApproved')
+    case 'TEAM_CHANGED': return t('agentTeams.communication.errTeamChanged')
+    case 'MAILBOX_UNAVAILABLE': return t('agentTeams.communication.errMailbox')
+    default: return t('agentTeams.communication.sendFailed')
+  }
 }
 
 /**
@@ -444,9 +472,9 @@ function CommunicationComposer({
     if (mentionQuery === null) return []
     const query = mentionQuery.toLowerCase()
     const people = members.filter((member) => {
-      // Search by the Chinese label too: the picker shows 排错员, so typing
-      // 排错 must find it.
-      const haystack = [memberDisplayName(member), localizeMemberName(member), member.agentId]
+      // Search by the Chinese label and the role id too: the picker shows
+      // 排错员, but typing team-debugger must find it as well.
+      const haystack = [memberDisplayName(member), localizeMemberName(member), member.agentType, member.agentId]
         .filter(Boolean)
         .join(' ')
         .toLowerCase()
@@ -470,15 +498,16 @@ function CommunicationComposer({
     if (!body || sending) return
     setSending(true)
     setError(null)
+    setUndelivered([])
     try {
       const result = await teamsApi.sendGroupMessage(snapshot.team.name, body, snapshot.team.incarnationId ?? '')
       setText('')
       // The message reached everyone else; say who did not get it instead of resending.
       setUndelivered(result.undeliveredTo ?? [])
-    } catch {
+    } catch (error) {
       // Keep the draft so the send can be retried; one delivery means a retry
       // never duplicates the message into other members' mailboxes.
-      setError(t('agentTeams.communication.sendFailed'))
+      setError(groupChatErrorText(error, t))
     } finally {
       setSending(false)
     }

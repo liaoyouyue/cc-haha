@@ -8,11 +8,30 @@ import type {
 } from '../../types/team'
 
 /**
- * The name a member is shown under: the Chinese label of its built-in role
- * (`team-debugger` → 排错员) and the member's own name for anything else.
+ * The name a member is shown under: its own name (the user names the members
+ * in Chinese), and the Chinese label of its built-in role as the fallback for
+ * members the model named in English.
  */
 export function memberLabel(member: { name?: string, role?: string, agentType?: string }): string {
-  return teamRoleLabel(member.agentType) || member.name || member.role || ''
+  const name = member.name?.trim()
+  if (name) return name
+  return teamRoleLabel(member.agentType) || member.role || ''
+}
+
+/**
+ * The message for a server error code. The server speaks English; the user
+ * reads Chinese, so the codes the team surfaces get a translation and
+ * everything else keeps the original text.
+ */
+export function teamErrorText(
+  code: string | undefined,
+  fallback: string | null,
+  t: (key: never) => string,
+): string | null {
+  if (!code) return fallback
+  const key = `agentTeams.error.${code}` as never
+  const translated = t(key)
+  return translated === key ? fallback : translated
 }
 
 export type WorkbenchTaskState = 'blocked' | 'open' | 'running' | 'completed'
