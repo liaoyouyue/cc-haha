@@ -1543,6 +1543,10 @@ export function hasActiveTeamWorkForParent(parentSessionId: string): boolean {
       if (worker.autoContinue || worker.starting || worker.powerOperations) return true
       if (!conversationService.hasSession(worker.sessionId)) continue
       if (team?.members.find(entry => entry.sessionId === worker.sessionId)?.isActive) return true
+      // Chat-first rosters idle in a waiting state between user messages. That
+      // is a live conversation, not finished work: without this the lead's idle
+      // cleanup would stop the team and the group chat would only work once.
+      if (conversationService.hasSession(worker.sessionId)) return true
     }
   }
   return false
