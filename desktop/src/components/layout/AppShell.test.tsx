@@ -2,8 +2,10 @@ import { useEffect } from 'react'
 import { act, fireEvent, render, screen, waitFor } from '@testing-library/react'
 import '@testing-library/jest-dom'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
+import type { ServerProfilesState } from '../../lib/desktopHost/types'
 import { useUIStore } from '../../stores/uiStore'
 import { useSessionStore } from '../../stores/sessionStore'
+import { useServerConnectionStore } from '../../stores/serverConnectionStore'
 import {
   hydrateProjectDisplayNames,
   resolveProjectDisplayName,
@@ -90,6 +92,8 @@ vi.mock('../../stores/tabStore', () => {
     tabs: mocks.tabState.tabs,
     openTab: mocks.openTab,
     setActiveTab: mocks.setActiveTab,
+    saveTabs: vi.fn(),
+    resetInMemoryTabsForProfileSwitch: vi.fn(),
   })
   useTabStore.setState = (next: { activeTabId?: string | null }) => {
     if ('activeTabId' in next) mocks.tabState.activeTabId = next.activeTabId ?? null
@@ -105,6 +109,7 @@ vi.mock('../../stores/chatStore', () => ({
     getState: () => ({
       connectToSession: mocks.connectToSession,
     }),
+    setState: vi.fn(),
   },
 }))
 
@@ -223,6 +228,19 @@ describe('AppShell boot flow', () => {
     mocks.tabState.activeTabId = null
     mocks.tabState.tabs = []
     useSessionStore.setState({ sessions: [], activeSessionId: null, isLoading: false, error: null })
+    useServerConnectionStore.setState({
+      initialized: false,
+      activeProfileId: 'local',
+      activeMode: 'local',
+      localSidecarRunning: true,
+      profiles: [],
+      connectionStatus: 'idle',
+      lastError: null,
+      latencyMs: null,
+      pendingBusySwitch: null,
+      switching: false,
+      switchGeneration: 0,
+    })
     useUIStore.setState({ sidebarOpen: true })
     Reflect.deleteProperty(window, 'desktopHost')
     window.history.pushState({}, '', '/')
