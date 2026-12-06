@@ -3017,6 +3017,7 @@ Row 9, all 8 cells: continuing from straight down, turning left through lower-le
   'agentTeams.preset.pickMembers': 'Or pick your own people',
   'agentTeams.preset.addMember': 'Add member',
   'agentTeams.preset.role': 'Role',
+  'agentTeams.preset.memberName': 'Name',
   'agentTeams.preset.role.team-lead': 'Lead',
   'agentTeams.preset.role.team-implementer': 'Implementer',
   'agentTeams.preset.role.team-debugger': 'Debugger',

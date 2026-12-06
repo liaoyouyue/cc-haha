@@ -26,7 +26,7 @@ type FeedCategory = 'assignment' | 'peer' | 'report' | 'system'
 type FeedFilter = 'all' | FeedCategory
 
 /** The synthetic @all candidate in the mention picker; not a real member. */
-const ALL_MENTION = { agentId: '__all__', name: 'all', role: '' } as const
+const ALL_MENTION = { agentId: '__all__', name: '全体', role: '' } as const
 type MentionCandidate = TeamMember | typeof ALL_MENTION
 function isAllMention(candidate: MentionCandidate): candidate is typeof ALL_MENTION {
   return candidate.agentId === ALL_MENTION.agentId
@@ -452,7 +452,7 @@ function CommunicationComposer({
         .toLowerCase()
       return !query || haystack.includes(query)
     })
-    const broadcast = !query || 'all'.includes(query) ? [ALL_MENTION] : []
+    const broadcast = !query || 'all'.includes(query) || ALL_MENTION.name.includes(query) ? [ALL_MENTION] : []
     return [...broadcast, ...people]
   }, [members, mentionQuery])
   const active = matches[Math.min(activeIndex, Math.max(0, matches.length - 1))]
@@ -460,7 +460,7 @@ function CommunicationComposer({
   const pick = (member: TeamMember | typeof ALL_MENTION) => {
     // The Chinese label goes into the box; the server accepts it as an alias
     // for the member's own name, so @排错员 reaches team-debugger.
-    setText((current) => current.replace(/@([^\s@]*)$/, `@${isAllMention(member) ? 'all' : localizeMemberName(member)} `))
+    setText((current) => current.replace(/@([^\s@]*)$/, `@${isAllMention(member) ? ALL_MENTION.name : localizeMemberName(member)} `))
     setActiveIndex(0)
     inputRef.current?.focus()
   }
@@ -537,10 +537,10 @@ function CommunicationComposer({
                 ].join(' ')}
               >
                 <span className="min-w-0 truncate font-mono text-xs">
-                  {isAllMention(member) ? 'all' : localizeMemberName(member)}
+                  {isAllMention(member) ? ALL_MENTION.name : localizeMemberName(member)}
                 </span>
                 <span className="min-w-0 truncate text-[11px] text-[var(--color-text-tertiary)]">
-                  {member === ALL_MENTION ? '' : member.role}
+                  {isAllMention(member) ? '' : (teamRoleLabel(member.agentType) || member.role)}
                 </span>
               </button>
             </li>
@@ -853,7 +853,7 @@ function ParticipantFigure({
         'inline-flex min-w-0 items-center gap-1.5',
         bubbleLayout ? 'shrink-0 flex-col self-start' : 'flex-1',
       ].join(' ')}
-      title={name}
+      title={participant.member ? localizeMemberName(participant.member) : name}
     >
       <span
         data-testid={avatarTestId}
@@ -883,7 +883,7 @@ function ParticipantFigure({
           data-testid={nameTestId}
           className="sr-only"
         >
-          {name}
+          {participant.member ? localizeMemberName(participant.member) : name}
         </span>
       ) : null}
       {bubbleLayout && onOpen ? (

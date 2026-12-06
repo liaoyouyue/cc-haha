@@ -1,10 +1,19 @@
 import { AGENT_LIFECYCLE_TYPES } from '../../types/team'
+import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
 import type {
   TeamMember,
   TeamWorkbenchMessage,
   TeamWorkbenchSnapshot,
   TeamWorkbenchTask,
 } from '../../types/team'
+
+/**
+ * The name a member is shown under: the Chinese label of its built-in role
+ * (`team-debugger` → 排错员) and the member's own name for anything else.
+ */
+export function memberLabel(member: { name?: string, role?: string, agentType?: string }): string {
+  return teamRoleLabel(member.agentType) || member.name || member.role || ''
+}
 
 export type WorkbenchTaskState = 'blocked' | 'open' | 'running' | 'completed'
 /**

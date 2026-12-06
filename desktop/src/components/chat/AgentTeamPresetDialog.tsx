@@ -5,6 +5,7 @@ import { useTranslation } from '@/i18n'
 import { ActionDialog } from '@/components/ui/ActionDialog'
 import { ModelSelector } from '@/components/controls/ModelSelector'
 import { AGENT_TEAM_PRESETS, type AgentTeamPresetKey, type AgentTeamRosterEntry } from '@/lib/agentTeamRequest'
+import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
 import type { RuntimeSelection } from '@/types/runtime'
 
 type Formation = {
@@ -28,7 +29,15 @@ const FORMATIONS: Formation[] = [
 
 const ROLE_OPTIONS = ['team-lead', 'team-implementer', 'team-debugger', 'team-reviewer'] as const
 
-type Draft = { role: string, runtime: RuntimeSelection | undefined }
+/** Member names must be unique, so a repeated role gets a number. */
+function uniqueLabel(rows: Draft[], base: string): string {
+  if (!rows.some(row => row.label === base)) return base
+  let suffix = 2
+  while (rows.some(row => row.label === `${base}${suffix}`)) suffix += 1
+  return `${base}${suffix}`
+}
+
+type Draft = { role: string, label: string, runtime: RuntimeSelection | undefined }
 
 /**
  * 拉人组队: pick a ready-made formation, or hand-pick teammates (each with its
@@ -45,38 +54,47 @@ export function AgentTeamPresetDialog({
   onClose: () => void
 }) {
   const t = useTranslation()
-  const [draft, setDraft] = useState<Draft[]>([{ role: 'team-lead', runtime: undefined }])
+  const [draft, setDraft] = useState<Draft[]>([{ role: 'team-lead', label: '组长', runtime: undefined }])
 
   const addRow = () => {
     const used = new Set(draft.map(row => row.role))
     const next = ROLE_OPTIONS.find(role => !used.has(role)) ?? 'team-implementer'
-    setDraft(current => [...current, { role: next, runtime: undefined }])
+    setDraft(current => [...current, { role: next, label: uniqueLabel(current, teamRoleLabel(next)), runtime: undefined }])
   }
   const removeRow = (index: number) => {
     setDraft(current => current.filter((_, i) => i !== index))
   }
   const setRole = (index: number, role: string) => {
-    setDraft(current => current.map((row, i) => (i === index ? { ...row, role } : row)))
+    setDraft(current => current.map((row, i) => (i === index
+      ? { ...row, role, label: uniqueLabel(current, teamRoleLabel(role)) }
+      : row)))
+  }
+  const setLabel = (index: number, label: string) => {
+    setDraft(current => current.map((row, i) => (i === index ? { ...row, label } : row)))
   }
   const setRuntime = (index: number, runtime: RuntimeSelection) => {
     setDraft(current => current.map((row, i) => (i === index ? { ...row, runtime } : row)))
   }
 
   const confirmRoster = () => {
-    onPickRoster(draft.map(row => ({ role: row.role, ...(row.runtime ? { model: row.runtime.modelId } : {}) })))
-    setDraft([{ role: 'team-lead', runtime: undefined }])
+    onPickRoster(draft.map(row => ({
+      role: row.role,
+      label: row.label.trim() || teamRoleLabel(row.role),
+      ...(row.runtime ? { model: row.runtime.modelId } : {}),
+    })))
+    setDraft([{ role: 'team-lead', label: '组长', runtime: undefined }])
   }
 
   // Picking a formation pre-fills the editable roster below; the user can
   // rename rows, add people, or trim the team before actually opening the group.
   const applyPreset = (key: AgentTeamPresetKey | null) => {
     if (key === null || key === 'custom') {
-      setDraft([{ role: 'team-lead', runtime: undefined }])
+      setDraft([{ role: 'team-lead', label: '组长', runtime: undefined }])
       return
     }
     const preset = AGENT_TEAM_PRESETS.find(p => p.key === key)
     if (!preset) return
-    setDraft(preset.roster.map(entry => ({ role: entry.role, runtime: undefined })))
+    setDraft(preset.roster.map(entry => ({ role: entry.role, label: entry.label ?? teamRoleLabel(entry.role), runtime: undefined })))
   }
 
   return (
@@ -140,6 +158,12 @@ export function AgentTeamPresetDialog({
                       <option key={role} value={role}>{t(`agentTeams.preset.role.${role}`)}</option>
                     ))}
                   </select>
+                  <input
+                    aria-label={t('agentTeams.preset.memberName')}
+                    value={row.label}
+                    onChange={(event) => setLabel(index, event.target.value)}
+                    className="h-8 w-24 shrink-0 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[11px] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-focus)]"
+                  />
                   <div className="min-w-0 flex-1">
                     <ModelSelector
                       appearance="field"

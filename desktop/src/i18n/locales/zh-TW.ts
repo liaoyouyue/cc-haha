@@ -3017,6 +3017,7 @@ export const zh: Record<TranslationKey, string> = {
   'agentTeams.preset.pickMembers': '或者自己挑人',
   'agentTeams.preset.addMember': '加成員',
   'agentTeams.preset.role': '角色',
+  'agentTeams.preset.memberName': '名字',
   'agentTeams.preset.role.team-lead': '組長',
   'agentTeams.preset.role.team-implementer': '開發員',
   'agentTeams.preset.role.team-debugger': '排錯員',

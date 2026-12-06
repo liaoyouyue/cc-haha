@@ -18,6 +18,8 @@ import { CLAUDE_OFFICIAL_PROVIDER_ID } from '@/constants/openaiOfficialProvider'
 import { getBundledPresetReasoningProviderKind } from '@/config/providerPresets'
 import { getProviderModelCapabilityOverride } from '@/lib/runtimeSelection'
 import type { SelectableEffortLevel } from '@/types/settings'
+import { memberLabel } from '@/components/agentTeams/agentTeamsModel'
+import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
 import { normalizeModelReasoningEffort } from '../../../../src/shared/modelReasoning'
 import { isValidTeamMemberName, type TeamPlanRecord, type TeamPlanRuntime, type TeamPlanMember } from '../../../../src/shared/teamPlan'
 
@@ -280,11 +282,11 @@ export function AgentTeamsPlanCard({ sessionId }: { sessionId: string }) {
               </div>
               <nav aria-label={t('teamPlan.roster')} className="grid min-w-0 gap-1.5">
                 {members.map((member, index) => <div key={member.id} className={`team-plan-member flex min-w-0 items-center gap-2 rounded-[var(--radius-card-inner)] p-2 ${member.id === activeMember?.id ? 'v6c-row-highlight' : ''}`}>
-                  {plan.state === 'review_pending' && <Checkbox label={member.name} labelHidden size="sm" disabled={!editable} checked={selected.includes(member.id)} onChange={event => setSelected(ids => event.target.checked ? [...ids, member.id] : ids.filter(id => id !== member.id))} />}
-                  <button type="button" aria-label={t('teamPlan.configureMember', { name: member.name })} aria-current={member.id === activeMember?.id ? 'true' : undefined} onClick={() => setActiveMemberId(member.id)} className="flex min-w-0 flex-1 items-start gap-3 rounded-[var(--radius-control)] py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]">
+                  {plan.state === 'review_pending' && <Checkbox label={memberLabel(member)} labelHidden size="sm" disabled={!editable} checked={selected.includes(member.id)} onChange={event => setSelected(ids => event.target.checked ? [...ids, member.id] : ids.filter(id => id !== member.id))} />}
+                  <button type="button" aria-label={t('teamPlan.configureMember', { name: memberLabel(member) })} aria-current={member.id === activeMember?.id ? 'true' : undefined} onClick={() => setActiveMemberId(member.id)} className="flex min-w-0 flex-1 items-start gap-3 rounded-[var(--radius-control)] py-1 text-left focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]">
                     <span aria-hidden="true" className={`mt-0.5 font-mono text-[11px] ${member.id === activeMember?.id ? 'text-[var(--color-brand)]' : 'text-[var(--color-text-tertiary)]'}`}>{String(index + 1).padStart(2, '0')}</span>
                     <span className="min-w-0 flex-1">
-                      <span className="block truncate text-sm font-medium text-[var(--color-text-primary)]">{member.name}</span>
+                      <span className="block truncate text-sm font-medium text-[var(--color-text-primary)]">{memberLabel(member)}</span>
                       <span className="mt-1 block truncate text-[11px] text-[var(--color-text-secondary)]">{runtimeName(member.runtime)}</span>
                     </span>
                   </button>
@@ -314,10 +316,10 @@ export function AgentTeamsPlanCard({ sessionId }: { sessionId: string }) {
                 <div className="grid gap-5 @min-[560px]:grid-cols-[minmax(0,1fr)_minmax(0,1.2fr)]">
                   <div className="min-w-0 space-y-2">
                     <p className="text-xs font-medium text-[var(--color-text-secondary)]">{t('teamPlan.agent')}</p>
-                    <Dropdown className="w-full" width="100%" maxHeight={280} label={`${activeMember.name} · ${t('teamPlan.agent')}`} value={activeMember.agentType} items={[
-                      ...(!agents.some(agent => agent.agentType === activeMember.agentType) ? [{ value: activeMember.agentType, label: activeMember.agentType }] : []),
-                      ...agents.map(agent => ({ value: agent.agentType, label: agent.agentType, description: agent.source ? t(`settings.agents.source.${agent.source}` as TranslationKey) : agent.description })),
-                    ]} onChange={agentType => updateMember(activeMember.id, { agentType })} trigger={<Button block variant="secondary" size="lg" aria-label={`${activeMember.name} · ${t('teamPlan.agent')}`} disabled={!editable || agents.length === 0}><span className="flex min-w-0 flex-1 items-center justify-between gap-2"><span className="truncate">{activeMember.agentType}</span>{CHEVRON}</span></Button>} />
+                    <Dropdown className="w-full" width="100%" maxHeight={280} label={`${memberLabel(activeMember)} · ${t('teamPlan.agent')}`} value={activeMember.agentType} items={[
+                      ...(!agents.some(agent => agent.agentType === activeMember.agentType) ? [{ value: activeMember.agentType, label: teamRoleLabel(activeMember.agentType) }] : []),
+                      ...agents.map(agent => ({ value: agent.agentType, label: teamRoleLabel(agent.agentType), description: agent.source ? t(`settings.agents.source.${agent.source}` as TranslationKey) : agent.description })),
+                    ]} onChange={agentType => updateMember(activeMember.id, { agentType })} trigger={<Button block variant="secondary" size="lg" aria-label={`${memberLabel(activeMember)} · ${t('teamPlan.agent')}`} disabled={!editable || agents.length === 0}><span className="flex min-w-0 flex-1 items-center justify-between gap-2"><span className="truncate">{teamRoleLabel(activeMember.agentType)}</span>{CHEVRON}</span></Button>} />
                   </div>
                   <div className="min-w-0 space-y-2">
                     <p className="text-xs font-medium text-[var(--color-text-secondary)]">{t('teamPlan.runtime')}</p>
@@ -350,7 +352,7 @@ export function AgentTeamsPlanCard({ sessionId }: { sessionId: string }) {
                       </div>
                       <div className="min-w-0 space-y-2">
                         <p className="text-[11px] text-[var(--color-text-tertiary)]">{t('teamPlan.owner')}</p>
-                        <Dropdown className="w-full" width="100%" maxHeight={200} placement="top" label={`${task.subject} · ${t('teamPlan.owner')}`} value={owner?.id ?? ''} items={[{ value: '', label: t('teamPlan.unassigned'), disabled: true }, ...members.map(member => ({ value: member.id, label: member.name, description: member.agentType }))]} onChange={ownerId => edit(sessionId, { tasks: tasks.map(row => row.id === task.id ? { ...row, ownerId: ownerId || undefined } : row) })} trigger={<Button block size="base" variant="secondary" aria-label={`${task.subject} · ${t('teamPlan.owner')}`} aria-invalid={!owner || undefined} aria-describedby={!owner ? `team-plan-unassigned-${task.id}` : undefined} disabled={!editable}><span className="flex min-w-0 flex-1 items-center justify-between gap-2"><span className="truncate">{owner?.name ?? t('teamPlan.unassigned')}</span>{CHEVRON}</span></Button>} />
+                        <Dropdown className="w-full" width="100%" maxHeight={200} placement="top" label={`${task.subject} · ${t('teamPlan.owner')}`} value={owner?.id ?? ''} items={[{ value: '', label: t('teamPlan.unassigned'), disabled: true }, ...members.map(member => ({ value: member.id, label: memberLabel(member), description: teamRoleLabel(member.agentType) }))]} onChange={ownerId => edit(sessionId, { tasks: tasks.map(row => row.id === task.id ? { ...row, ownerId: ownerId || undefined } : row) })} trigger={<Button block size="base" variant="secondary" aria-label={`${task.subject} · ${t('teamPlan.owner')}`} aria-invalid={!owner || undefined} aria-describedby={!owner ? `team-plan-unassigned-${task.id}` : undefined} disabled={!editable}><span className="flex min-w-0 flex-1 items-center justify-between gap-2"><span className="truncate">{owner ? memberLabel(owner) : t('teamPlan.unassigned')}</span>{CHEVRON}</span></Button>} />
                         {plan.state === 'review_pending' && !owner && <p id={`team-plan-unassigned-${task.id}`} role="alert" className="text-xs text-[var(--color-error)]">{t('teamPlan.assignRequired')}</p>}
                       </div>
                     </div>

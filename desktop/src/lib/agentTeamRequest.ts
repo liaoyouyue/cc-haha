@@ -32,6 +32,8 @@ export type AgentTeamPresetKey = 'debug' | 'review' | 'feature' | 'wechat' | 'mi
 /** One hand-picked teammate: a role the model must staff, optionally on a chosen model. */
 export type AgentTeamRosterEntry = {
   role: string
+  /** The Chinese name the member should carry, shown in the picker. */
+  label?: string
   model?: string
 }
 
@@ -43,53 +45,53 @@ export const AGENT_TEAM_PRESETS: ReadonlyArray<{
 }> = [
   {
     key: 'debug',
-    roster: [{ role: 'team-debugger' }, { role: 'team-debugger' }, { role: 'team-debugger' }],
+    roster: [{ role: 'team-debugger', label: '排错员1' }, { role: 'team-debugger', label: '排错员2' }, { role: 'team-debugger', label: '排错员3' }],
     instruction: 'Use an Agent Team to debug: spawn 3 team-debugger agents, each investigating a different hypothesis, '
       + 'and have them report evidence to the lead who synthesizes the root cause.',
   },
   {
     key: 'review',
-    roster: [{ role: 'team-reviewer' }, { role: 'team-reviewer' }, { role: 'team-reviewer' }],
+    roster: [{ role: 'team-reviewer', label: '审查员1' }, { role: 'team-reviewer', label: '审查员2' }, { role: 'team-reviewer', label: '审查员3' }],
     instruction: 'Use an Agent Team to review: spawn 3 team-reviewer agents covering security, performance, and architecture, '
       + 'then merge their findings into one verdict list.',
   },
   {
     key: 'feature',
-    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-implementer' }],
+    roster: [{ role: 'team-lead', label: '组长' }, { role: 'team-implementer', label: '开发员1' }, { role: 'team-implementer', label: '开发员2' }],
     instruction: 'Use an Agent Team to build: spawn 1 team-lead agent plus 2 team-implementer agents with clear file-ownership boundaries, '
       + 'and verify integration when they finish.',
   },
   {
     key: 'wechat',
-    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-reviewer' }, { role: 'team-implementer' }],
+    roster: [{ role: 'team-lead', label: '组长' }, { role: 'team-implementer', label: '选题员' }, { role: 'team-implementer', label: '写稿员' }, { role: 'team-reviewer', label: '审稿员' }, { role: 'team-implementer', label: '排版员' }],
     instruction: 'Use an Agent Team for WeChat official-account work: spawn a topic-planner (选题), a writer (写稿), '
       + 'a reviewer (审稿), and a formatter (排版). The topic-planner proposes titles and angles, the writer drafts, '
       + 'the reviewer checks compliance and typos, and the formatter produces the final HTML. Coordinate through the lead.',
   },
   {
     key: 'miniprogram',
-    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-implementer' }, { role: 'team-reviewer' }],
+    roster: [{ role: 'team-lead', label: '组长' }, { role: 'team-implementer', label: '前端' }, { role: 'team-implementer', label: '后端' }, { role: 'team-reviewer', label: '测试' }],
     instruction: 'Use an Agent Team for mini-program work: spawn a frontend-dev (前端), a backend-dev (后端), '
       + 'and a tester (测试). The frontend-dev handles WXML/WXSS/JS, the backend-dev handles CloudBase functions and data, '
       + 'and the tester verifies on real device or simulator. Coordinate through the lead.',
   },
   {
     key: 'cchh',
-    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-reviewer' }, { role: 'team-implementer' }],
+    roster: [{ role: 'team-lead', label: '组长' }, { role: 'team-implementer', label: '架构师' }, { role: 'team-implementer', label: '开发员' }, { role: 'team-reviewer', label: '测试' }, { role: 'team-implementer', label: '文档' }],
     instruction: 'Use an Agent Team for CCHH fork development: spawn an architect (架构), an implementer (实现), '
       + 'a tester (测试), and a docs-writer (文档). The architect reviews the change against upstream, the implementer writes code, '
       + 'the tester runs the suite, and the docs-writer updates README and patch ledger. Coordinate through the lead.',
   },
   {
     key: 'ops',
-    roster: [{ role: 'team-lead' }, { role: 'team-debugger' }, { role: 'team-implementer' }, { role: 'team-reviewer' }],
+    roster: [{ role: 'team-lead', label: '组长' }, { role: 'team-debugger', label: '排查员' }, { role: 'team-implementer', label: '修复员' }, { role: 'team-reviewer', label: '验证员' }],
     instruction: 'Use an Agent Team for ops/incident work: spawn a diagnostician (排查), a fixer (修复), '
       + 'and a verifier (验证). The diagnostician reads logs and reproduces the issue, the fixer applies the minimal patch, '
       + 'and the verifier confirms the fix on the live instance. Coordinate through the lead.',
   },
   {
     key: 'research',
-    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-reviewer' }],
+    roster: [{ role: 'team-lead', label: '组长' }, { role: 'team-implementer', label: '搜索员' }, { role: 'team-implementer', label: '分析员' }, { role: 'team-reviewer', label: '总结员' }],
     instruction: 'Use an Agent Team for research: spawn a searcher (搜索), an analyst (分析), and a summarizer (总结). '
       + 'The searcher gathers sources, the analyst compares and extracts key points, and the summarizer produces the final brief. '
       + 'Coordinate through the lead.',
@@ -113,10 +115,13 @@ export function withAgentTeamPresetRequest(key: AgentTeamPresetKey | null, conte
  */
 export function withAgentTeamRosterRequest(roster: AgentTeamRosterEntry[], content: string): string {
   const people = roster
-    .map(entry => (entry.model ? `${entry.role} (model: ${entry.model})` : entry.role))
+    .map(entry => {
+      const who = entry.label ? `${entry.label} (agent type: ${entry.role})` : entry.role
+      return entry.model ? `${who} (model: ${entry.model})` : who
+    })
     .join(', ')
   const instruction = roster.length > 0
-    ? `Use an Agent Team with exactly this roster: ${people}. Do not add or drop members. Create the team now with TeamCreate and submit a TeamPlan with an empty task list for the user to approve — do not ask whether to begin, do not describe a plan instead of calling the tools, and do not split the message into tasks. After the user approves, discuss the message below in the group chat; create tasks only if the user explicitly asks for work to be done.`
+    ? `Use an Agent Team with exactly this roster: ${people}. Name each member with the Chinese role label given above so the user recognizes them, and use the listed agent type for that member's preset. Do not add or drop members. Create the team now with TeamCreate and submit a TeamPlan with an empty task list for the user to approve — do not ask whether to begin, do not describe a plan instead of calling the tools, and do not split the message into tasks. After the user approves, discuss the message below in the group chat; create tasks only if the user explicitly asks for work to be done.`
     : AGENT_TEAM_REQUEST_INSTRUCTION
   const block = `${OPEN_TAG}\n${instruction}\n${CLOSE_TAG}`
   return content ? `${block}\n\n${content}` : block

@@ -3018,6 +3018,7 @@ export const jp: Record<TranslationKey, string> = {
   'agentTeams.preset.pickMembers': 'またはメンバーを自分で選ぶ',
   'agentTeams.preset.addMember': 'メンバー追加',
   'agentTeams.preset.role': '役割',
+  'agentTeams.preset.memberName': '名前',
   'agentTeams.preset.role.team-lead': 'リーダー',
   'agentTeams.preset.role.team-implementer': '実装担当',
   'agentTeams.preset.role.team-debugger': 'デバッグ担当',

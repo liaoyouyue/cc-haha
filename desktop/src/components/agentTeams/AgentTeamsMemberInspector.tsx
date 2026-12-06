@@ -11,6 +11,7 @@ import {
   getWorkbenchTaskState,
   memberHitContextLimit,
   parseWorkbenchMessageBody,
+  memberLabel,
   resolveMemberModel,
   resolveTeamMemberIdentity,
   stalledTaskOwnerState,
@@ -21,6 +22,7 @@ import {
   type WorkbenchTaskState,
 } from '@/components/agentTeams/agentTeamsModel'
 import { useProgressiveReveal } from '@/components/agentTeams/useProgressiveReveal'
+import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
 import { useTranscriptFind } from '@/components/agentTeams/useTranscriptFind'
 import { Badge, StatusDot, type Tone } from '@/components/ui/Badge'
 import { Button } from '@/components/ui/Button'
@@ -94,7 +96,7 @@ function memberMatchesIdentity(member: TeamMember, identity: string | undefined)
 }
 
 function memberName(member: TeamMember): string {
-  return member.name || member.role || member.agentId.split('@')[0] || member.agentId
+  return memberLabel(member) || member.agentId.split('@')[0] || member.agentId
 }
 
 function taskBelongsToMember(
@@ -471,7 +473,7 @@ export function AgentTeamsMemberInspector({
               {name}
             </h2>
             <p className="truncate text-[11px] text-[var(--color-text-secondary)]">
-              {t('agentTeams.inspector.independentContext', { role: member.role })}
+              {t('agentTeams.inspector.independentContext', { role: teamRoleLabel(member.agentType) || member.role })}
             </p>
           </div>
         </div>

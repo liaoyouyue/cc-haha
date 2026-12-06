@@ -3020,6 +3020,7 @@ export const kr: Record<TranslationKey, string> = {
   'agentTeams.preset.pickMembers': '또는 직접 멤버 선택',
   'agentTeams.preset.addMember': '멤버 추가',
   'agentTeams.preset.role': '역할',
+  'agentTeams.preset.memberName': '이름',
   'agentTeams.preset.role.team-lead': '리더',
   'agentTeams.preset.role.team-implementer': '구현 담당',
   'agentTeams.preset.role.team-debugger': '디버그 담당',
