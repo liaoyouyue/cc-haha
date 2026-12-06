@@ -4524,6 +4524,103 @@ describe('TeamService', () => {
     expect(workerInbox[0].text).not.toContain('不公开的思考')
   })
 
+  it('group chat accepts a case-insensitive mention and a CJK name with no separating space', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '@worker agent 小写也能找到', options)
+    const lower = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))
+    expect(lower[0].text).toContain('小写也能找到')
+    await service.sendGroupMessage('group-chat', '@Worker Agent你好，没有空格', options)
+    const noSpace = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))
+    expect(noSpace).toHaveLength(2)
+    expect(noSpace[1].text).toContain('你好，没有空格')
+    // A different ASCII name is still rejected: a longer unknown name is not a mention.
+    await expect(service.sendGroupMessage('group-chat', '@Writer2 不存在的人', options)).rejects.toMatchObject({ statusCode: 400 })
+  })
+
+  it('group chat keeps the answer after a member runs tools, when tool results arrive as user entries', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '先聊一下方向', options)
+    const inbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Lead-Agent.json'), 'utf8'))
+    const at = inbox[0].timestamp
+    await writeTranscriptFile('group-fixture', 'session-lead-001', [
+      { uuid: 'question', type: 'user', message: { role: 'user', content: [{ type: 'text', text: inbox[0].text }] }, timestamp: at },
+      { uuid: 'opening', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '我先看看代码。' }, { type: 'tool_use', id: 'tool-1', name: 'Grep', input: {} }] }, timestamp: new Date(Date.parse(at) + 1000).toISOString() },
+      { uuid: 'result', type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 'tool-1', content: '搜索结果' }] }, timestamp: new Date(Date.parse(at) + 2000).toISOString() },
+      { uuid: 'answer', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '根因在这里。' }] }, timestamp: new Date(Date.parse(at) + 3000).toISOString() },
+    ])
+    const snapshot = await service.getWorkbench('group-chat')
+    const replies = snapshot.messages.filter(message => message.from !== 'user').map(message => message.text)
+    expect(replies).toEqual(['我先看看代码。', '根因在这里。'])
+  })
+
+  it('group @all broadcasts one shared message to every non-lead member, never to the host', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '@all 大家今天先同步进度', options)
+    const workerInbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))
+    expect(workerInbox).toHaveLength(1)
+    expect(workerInbox[0].text).toContain('大家今天先同步进度')
+    await expect(fs.access(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Lead-Agent.json'))).rejects.toThrow()
+    await expect(service.sendGroupMessage('group-chat', '@all', options)).rejects.toMatchObject({ statusCode: 400 })
+  })
+
+  it('group chat pins and unpins one message for the whole team', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '先聊一下方向', options)
+    const before = await service.getWorkbench('group-chat')
+    expect(before.pinnedMessageIds ?? []).toEqual([])
+    const messageId = before.messages[0]!.id
+    await service.setGroupMessagePinned('group-chat', messageId, true, options)
+    expect((await service.getWorkbench('group-chat')).pinnedMessageIds).toEqual([messageId])
+    await service.setGroupMessagePinned('group-chat', messageId, true, options)
+    expect((await service.getWorkbench('group-chat')).pinnedMessageIds).toEqual([messageId])
+    await service.setGroupMessagePinned('group-chat', messageId, false, options)
+    expect((await service.getWorkbench('group-chat')).pinnedMessageIds).toEqual([])
+    await expect(service.setGroupMessagePinned('group-chat', 'mailbox:team-chat:missing', true, options)).rejects.toMatchObject({ statusCode: 404 })
+    await expect(service.setGroupMessagePinned('group-chat', messageId, true, { incarnationId: 'stale' })).rejects.toMatchObject({ statusCode: 409 })
+  })
+
+  it('end to end: @all reaches every approved member with one shared id, pins persist, and an unknown undelivered list is reported', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    const options = { incarnationId: teamIncarnationId(config) }
+    const result = await service.sendGroupMessage('group-chat', '@all 大家同步一下', options)
+    expect(result?.undeliveredTo ?? []).toEqual([])
+    const worker = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))
+    expect(worker).toHaveLength(1)
+    expect(worker[0].text).toContain('大家同步一下')
+    const snapshot = await service.getWorkbench('group-chat')
+    const broadcast = snapshot.messages.find(message => message.text.includes('大家同步一下'))
+    expect(broadcast).toBeTruthy()
+    expect(broadcast?.recipients).toEqual(['Worker-Agent'])
+    await service.setGroupMessagePinned('group-chat', broadcast!.id, true, options)
+    expect((await service.getWorkbench('group-chat')).pinnedMessageIds).toEqual([broadcast!.id])
+  })
+
+  it('group chat drops a sub-agent reply that carries a parent tool id', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', config)
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '@Worker Agent 查一下', options)
+    const inbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))
+    const at = inbox[0].timestamp
+    await writeTranscriptFile('group-fixture', 'session-worker-001', [
+      { uuid: 'q', type: 'user', message: { role: 'user', content: [{ type: 'text', text: inbox[0].text }] }, timestamp: at },
+      { uuid: 'sub', type: 'assistant', parent_tool_use_id: 'toolu_1', message: { role: 'assistant', content: [{ type: 'text', text: '子代理的中间输出' }] }, timestamp: at },
+      { uuid: 'final', type: 'assistant', message: { role: 'assistant', content: [{ type: 'text', text: '最终结论' }] }, timestamp: at },
+    ])
+    const snapshot = await service.getWorkbench('group-chat')
+    const replies = snapshot.messages.filter(message => message.from === 'Worker Agent').map(message => message.text)
+    expect(replies).toEqual(['最终结论'])
+  })
+
   // --------------------------------------------------------------------------
   // deleteTeam
   // --------------------------------------------------------------------------

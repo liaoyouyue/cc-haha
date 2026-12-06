@@ -1,29 +1,19 @@
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { teamPlansApi } from '../../api/teamPlans'
-import { ChevronLeft, ChevronRight, Pause, Play, Radio, X } from 'lucide-react'
+import { Pause, Play, Radio } from 'lucide-react'
 import { Button } from '@/components/ui/Button'
-import { IconButton } from '@/components/ui/IconButton'
 import { useTranslation, type TranslationKey } from '../../i18n'
-import { useChatStore } from '../../stores/chatStore'
 import { useTeamStore } from '../../stores/teamStore'
-import { useTabStore } from '../../stores/tabStore'
 import { isAntigravitySwarmPaused } from '../../lib/teamRunning'
 import type {
-  TeamMember,
   TeamWorkbenchSnapshot,
-  TeamWorkbenchTask,
 } from '../../types/team'
-import { AgentTeamsCanvas } from './AgentTeamsCanvas'
-
 import { AgentTeamsCommunicationFeed } from './AgentTeamsCommunicationFeed'
-import { AgentTeamsMemberInspector } from './AgentTeamsMemberInspector'
 import { AgentTeamsRuntimeControls } from './AgentTeamsRuntimeControls'
 import {
   getMemberWorkState,
   getWorkbenchPhase,
   getWorkbenchTaskState,
-  inferTaskOwner,
-  resolveTeamMemberIdentity,
   snapshotWithHistoricalMembers,
   type WorkbenchPhase,
   type WorkbenchTaskState,
@@ -33,7 +23,6 @@ type TranslationFn = ReturnType<typeof useTranslation>
 
 const REPLAY_SPEEDS = [0.5, 1, 2, 4] as const
 const REPLAY_FALLBACK_FRAME_MS = 720
-const MESSAGE_FLIGHT_MS = 1500
 
 function timestamp(value: string | undefined): number | null {
   if (!value) return null
@@ -129,41 +118,10 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
     (state) => state.workbenchHistoryIndexBySession[sessionId] ?? null,
   )
   const setHistoryIndex = useTeamStore((state) => state.setWorkbenchHistoryIndex)
-  const openMemberSession = useTeamStore((state) => state.openMemberSession)
-  const memberTaskAnchorsByMemberSession = useTeamStore((state) => state.memberTaskAnchorsBySession)
-  const leadIsStreaming = useChatStore(
-    (state) => (state.sessions[sessionId]?.chatState ?? 'idle') !== 'idle',
-  )
-  // Latest in_progress TaskUpdate anchor per task across member sessions,
-  // for elapsed labels on canvas task cards.
-  const taskStartTimes = useMemo(() => {
-    const map = new Map<string, string>()
-    const memberSessions = (timeline?.snapshots ?? []).flatMap((snapshot) =>
-      snapshot.team.members.map((member) => member.sessionId).filter((value): value is string => Boolean(value)),
-    )
-    for (const memberSessionId of memberSessions) {
-      const anchors = memberTaskAnchorsByMemberSession[memberSessionId]
-      if (!anchors) continue
-      for (const anchor of anchors) {
-        if (anchor.status !== 'in_progress') continue
-        const existing = map.get(anchor.taskId)
-        if (!existing || anchor.timestamp > existing) map.set(anchor.taskId, anchor.timestamp)
-      }
-    }
-    return map
-  }, [timeline, memberTaskAnchorsByMemberSession])
-
-  // Chat is the main view: the feed fills the workbench by default, the
-  // canvas drops to a collapsible side rail instead.
-  const [communicationOpen, setCommunicationOpen] = useState(true)
-  const [selectedMemberId, setSelectedMemberId] = useState<string | null>(null)
-  const [selectedTask, setSelectedTask] = useState<TeamWorkbenchTask | null>(null)
   const [replaySpeed, setReplaySpeed] = useState<(typeof REPLAY_SPEEDS)[number]>(1)
   const [playing, setPlaying] = useState(false)
-  const [messageFlightQueue, setMessageFlightQueue] = useState<string[]>([])
-  const [feedFocusedTaskId, setFeedFocusedTaskId] = useState<string | null>(null)
+  const [, setFeedFocusedTaskId] = useState<string | null>(null)
   const [now, setNow] = useState(() => Date.now())
-  const seenMessageIdsRef = useRef<Set<string> | null>(null)
   const [planState, setPlanState] = useState<string | null>(null)
   const [stopping, setStopping] = useState(false)
 
@@ -178,46 +136,11 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
     () => snapshotWithHistoricalMembers(snapshots, selectedIndex),
     [selectedIndex, snapshots],
   )
-  const previousSnapshot = useMemo(
-    () => snapshotWithHistoricalMembers(snapshots, selectedIndex - 1),
-    [selectedIndex, snapshots],
-  )
-
   useEffect(() => {
     if (!followingLive) return
     const timer = window.setInterval(() => setNow(Date.now()), 1000)
     return () => window.clearInterval(timer)
   }, [followingLive])
-
-  const visibleMessageIds = useMemo(
-    () => snapshot?.messages.map(message => message.id) ?? [],
-    [snapshot?.messages],
-  )
-  useEffect(() => {
-    const current = new Set(visibleMessageIds)
-    const previous = seenMessageIdsRef.current
-    seenMessageIdsRef.current = current
-    if (previous === null) return
-
-    const movedBackward = Array.from(previous).some(id => !current.has(id))
-    const added = visibleMessageIds.filter(id => !previous.has(id))
-    setMessageFlightQueue(queue => {
-      const retained = movedBackward ? [] : queue.filter(id => current.has(id))
-      const known = new Set(retained)
-      return [...retained, ...added.filter(id => !known.has(id))]
-    })
-  }, [visibleMessageIds])
-
-  const activeMessageId = messageFlightQueue[0] ?? null
-  useEffect(() => {
-    if (!activeMessageId) return
-    const timer = window.setTimeout(() => {
-      setMessageFlightQueue(queue => (
-        queue[0] === activeMessageId ? queue.slice(1) : queue.filter(id => id !== activeMessageId)
-      ))
-    }, MESSAGE_FLIGHT_MS)
-    return () => window.clearTimeout(timer)
-  }, [activeMessageId])
 
   useEffect(() => {
     if (!playing) return
@@ -286,12 +209,6 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
     : workingCount > 0
       ? t('agentTeams.live.runningHint', { count: workingCount })
       : t('agentTeams.live.waitingHint')
-  const selectedMember = selectedMemberId
-    ? snapshot.team.members.find((member) => member.agentId === selectedMemberId)
-    : undefined
-  const selectedMemberIsLead = Boolean(
-    selectedMember && selectedMember.agentId === snapshot.team.leadAgentId,
-  )
   const timelineTickPositions = snapshots.map((entry, index) => {
     const at = timestamp(entry.generatedAt)
     const position = totalElapsed > 0 && at !== null
@@ -337,22 +254,6 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
     }
     setPlaying((current) => !current)
   }
-  const closeCommunication = () => {
-    setCommunicationOpen(false)
-    setSelectedMemberId(null)
-    setFeedFocusedTaskId(null)
-  }
-  const selectMember = (member: TeamMember) => {
-    if (communicationOpen && selectedMemberId === member.agentId) {
-      // Deselect back to the chat feed; the chat pane itself stays open.
-      setSelectedMemberId(null)
-      setFeedFocusedTaskId(null)
-      return
-    }
-    setFeedFocusedTaskId(null)
-    setSelectedMemberId(member.agentId)
-    setCommunicationOpen(true)
-  }
   const seekTimeline = (value: number) => {
     setPlaying(false)
     if (totalElapsed <= 0) {
@@ -367,19 +268,6 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
     })
     setHistoryIndex(sessionId, targetIndex)
   }
-  const openSelectedExecution = () => {
-    if (!selectedMember) return
-    if (selectedMemberIsLead) {
-      useTabStore.getState().openTab(
-        snapshot.team.leadSessionId ?? sessionId,
-        selectedMember.name || selectedMember.role,
-        'session',
-      )
-      return
-    }
-    openMemberSession(selectedMember, snapshot.team, snapshot)
-  }
-
   return (
     <section
       aria-label={t('agentTeams.title')}
@@ -579,183 +467,17 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
       <AgentTeamsRuntimeControls team={snapshot.team} readOnly={!followingLive || timeline?.source === 'archive' || timeline?.source === 'transcript'} />
 
       <div className="relative flex min-h-0 flex-1">
-        {communicationOpen ? (
-          <>
-            <div
-              data-testid="agent-teams-communication-pane"
-              className="relative h-full min-h-0 min-w-0 flex-1"
-            >
-              {selectedMember ? (
-                <AgentTeamsMemberInspector
-                  snapshots={snapshots}
-                  selectedIndex={selectedIndex}
-                  snapshot={snapshot}
-                  member={selectedMember}
-                  isLead={selectedMemberIsLead}
-                  leadIsStreaming={leadIsStreaming}
-                  now={followingLive ? now : undefined}
-                  onBack={() => setSelectedMemberId(null)}
-                  onClose={closeCommunication}
-                  onOpenExecution={openSelectedExecution}
-                />
-              ) : (
-                <AgentTeamsCommunicationFeed
-                  snapshot={snapshot}
-                  fill
-                  onFocusTask={setFeedFocusedTaskId}
-                />
-              )}
-            </div>
-            <aside
-              data-testid="agent-teams-office-viewport"
-              className="h-full w-[400px] shrink-0 overflow-auto border-l border-[var(--color-border)] bg-[var(--color-surface)]"
-            >
-              <AgentTeamsCanvas
-                snapshots={snapshots}
-                selectedIndex={selectedIndex}
-                snapshot={snapshot}
-                previousSnapshot={previousSnapshot}
-                leadIsStreaming={leadIsStreaming}
-                activeMessageId={activeMessageId}
-                focusedTaskId={feedFocusedTaskId}
-                taskStartTimes={taskStartTimes}
-                selectedMemberId={selectedMemberId}
-                onSelectMember={(member) => selectMember(member)}
-                onSelectTask={setSelectedTask}
-              />
-            </aside>
-          </>
-        ) : (
-          <div
-            data-testid="agent-teams-office-viewport"
-            className="min-h-0 min-w-0 flex-1 overflow-auto bg-[var(--color-surface)]"
-          >
-            <AgentTeamsCanvas
-              snapshots={snapshots}
-              selectedIndex={selectedIndex}
-              snapshot={snapshot}
-              previousSnapshot={previousSnapshot}
-              leadIsStreaming={leadIsStreaming}
-              activeMessageId={activeMessageId}
-              focusedTaskId={feedFocusedTaskId}
-              taskStartTimes={taskStartTimes}
-              selectedMemberId={selectedMemberId}
-              onSelectMember={(member) => selectMember(member)}
-              onSelectTask={setSelectedTask}
-            />
-          </div>
-        )}
-
-        {communicationOpen ? (
-          <button
-            type="button"
-            data-testid="agent-teams-communication-rail"
-            aria-label={t('agentTeams.communication.open')}
-            onClick={() => {
-              setFeedFocusedTaskId(null)
-              setCommunicationOpen(false)
-            }}
-            className="flex h-full w-14 shrink-0 flex-col items-center gap-3 border-l border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] py-3 outline-none transition-colors hover:bg-[var(--color-surface-container-low)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-border-focus)]"
-          >
-            <span className="v6c-raised flex h-[30px] w-[30px] items-center justify-center rounded-[var(--radius-control)] border border-[var(--color-border)] text-[var(--color-text-secondary)]">
-              <ChevronRight size={14} strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <span className="text-[11px] font-semibold text-[var(--color-text-secondary)] [writing-mode:vertical-rl]">
-              {t('agentTeams.canvas.title')}
-            </span>
-          </button>
-        ) : (
-          <button
-            type="button"
-            data-testid="agent-teams-communication-rail"
-            aria-label={t('agentTeams.communication.open')}
-            onClick={() => setCommunicationOpen(true)}
-            className="flex h-full w-14 shrink-0 flex-col items-center gap-3 border-l border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] py-3 outline-none transition-colors hover:bg-[var(--color-surface-container-low)] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-[var(--color-border-focus)]"
-          >
-            <span className="v6c-raised flex h-[30px] w-[30px] items-center justify-center rounded-[var(--radius-control)] border border-[var(--color-border)] text-[var(--color-text-secondary)]">
-              <ChevronLeft size={14} strokeWidth={1.75} aria-hidden="true" />
-            </span>
-            <span className="text-[11px] font-semibold text-[var(--color-text-secondary)] [writing-mode:vertical-rl]">
-              {t('agentTeams.communication.title')}
-            </span>
-            <span className="rounded-[var(--radius-sm)] bg-[var(--color-surface-container)] px-1.5 py-0.5 font-mono text-[11px] tabular-nums text-[var(--color-text-secondary)]">
-              {snapshot.messages.length}
-            </span>
-            <span
-              className={[
-                'h-2 w-2 rounded-full',
-                activeMessageId
-                  ? 'agent-teams-live-dot bg-[var(--color-info)]'
-                  : 'bg-[var(--color-outline)]',
-              ].join(' ')}
-              aria-hidden="true"
-            />
-          </button>
-        )}
-
-        {selectedTask && snapshot.tasks.some(task => task.id === selectedTask.id) ? (
-          <TaskDetailPanel
-            task={snapshot.tasks.find(task => task.id === selectedTask.id)!}
+        <div
+          data-testid="agent-teams-communication-pane"
+          className="relative h-full min-h-0 min-w-0 flex-1"
+        >
+          <AgentTeamsCommunicationFeed
             snapshot={snapshot}
-            communicationOpen={communicationOpen}
-            onClose={() => setSelectedTask(null)}
-            t={t}
+            fill
+            onFocusTask={setFeedFocusedTaskId}
           />
-        ) : null}
+        </div>
       </div>
     </section>
-  )
-}
-
-function TaskDetailPanel({
-  task,
-  snapshot,
-  communicationOpen,
-  onClose,
-  t,
-}: {
-  task: TeamWorkbenchTask
-  snapshot: TeamWorkbenchSnapshot
-  communicationOpen: boolean
-  onClose: () => void
-  t: TranslationFn
-}) {
-  const owner = inferTaskOwner(task, snapshot)
-  const ownerMember = owner
-    ? resolveTeamMemberIdentity(snapshot.team, owner.identity).member
-    : undefined
-  return (
-    <aside
-      data-testid="agent-teams-task-detail"
-      data-task-id={task.id}
-      className="agent-teams-drawer dropdown-glass absolute bottom-4 z-[var(--z-drawer)] w-[360px] rounded-[var(--radius-xl)] p-4"
-      style={{ right: communicationOpen ? 416 : 72 }}
-    >
-      <div className="flex items-start gap-3">
-        <div className="min-w-0 flex-1">
-          <div className="font-mono text-[11px] font-medium text-[var(--color-text-tertiary)]">
-            #{task.id}
-          </div>
-          <h3 className="mt-1 text-[13px] font-semibold leading-snug">{task.subject}</h3>
-        </div>
-        <IconButton
-          icon={<X strokeWidth={1.75} aria-hidden="true" />}
-          label={t('agentTeams.task.closeDetail')}
-          size="sm"
-          tone="muted"
-          onClick={onClose}
-        />
-      </div>
-      {task.description ? (
-        <p className="mt-3 whitespace-pre-wrap text-[12px] leading-relaxed text-[var(--color-text-secondary)]">
-          {task.description}
-        </p>
-      ) : null}
-      <div className="mt-3 flex flex-wrap gap-x-4 gap-y-1 border-t border-[var(--color-border)] pt-3 text-[11px] text-[var(--color-text-secondary)]">
-        <span>{t('agentTeams.task.ownerLabel')}: {ownerMember?.name ?? owner?.identity ?? '—'}</span>
-        <span>{t('agentTeams.task.dependsOn')}: {task.blockedBy.map((id) => `#${id}`).join(', ') || '—'}</span>
-        <span>{t('agentTeams.task.unblocks')}: {task.blocks.map((id) => `#${id}`).join(', ') || '—'}</span>
-      </div>
-    </aside>
   )
 }

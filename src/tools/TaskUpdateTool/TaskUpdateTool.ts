@@ -219,6 +219,24 @@ export const TaskUpdateTool = buildTool({
       }
     }
 
+    // A task flagged reviewRequired cannot be completed until a reviewer has
+    // approved it: the status stays in_progress, so dependents keep waiting.
+    if (
+      status === 'completed' &&
+      existingTask.status !== 'completed' &&
+      existingTask.metadata?.reviewRequired === true &&
+      existingTask.metadata?.reviewApproved !== true
+    ) {
+      return {
+        data: {
+          success: false,
+          taskId,
+          updatedFields: [],
+          error: `Task #${taskId} needs a review before it can be completed. Ask a teammate to review it; it stays in_progress until the review passes.`,
+        },
+      }
+    }
+
     const updatedFields: string[] = []
     if (status !== undefined) {
       // Handle deletion - delete the task file and return early
@@ -288,6 +306,22 @@ export const TaskUpdateTool = buildTool({
     // and the workbench could only report them as done by nobody. `getAgentName`
     // is undefined on the lead's main thread, so a lead closing out someone
     // else's task still cannot take credit for it.
+    // Only a teammate other than the task owner may approve a review. The
+    // owner approving its own work would turn the review gate into a no-op.
+    if (metadata !== undefined && 'reviewApproved' in metadata && metadata.reviewApproved !== null) {
+      const reviewer = isTeammate() ? getAgentName() : undefined
+      if (!reviewer || reviewer === existingTask.owner) {
+        return {
+          data: {
+            success: false,
+            taskId,
+            updatedFields: [],
+            error: 'reviewApproved can only be set by a teammate other than the task owner',
+          },
+        }
+      }
+    }
+
     const automaticOwner = (
       isAgentSwarmsEnabled() &&
       (status === 'in_progress' || status === 'completed') &&
@@ -380,6 +414,32 @@ export const TaskUpdateTool = buildTool({
           text: assignmentMessage,
           timestamp: new Date().toISOString(),
           color: senderColor,
+        },
+        taskListId,
+      )
+    }
+
+    // A reviewRequired task asks the lead to nominate a reviewer when work starts.
+    // Any teammate other than the owner may review, so the lead picks one.
+    if (
+      committedTask.metadata?.reviewRequired === true &&
+      committedTask.metadata?.reviewApproved !== true &&
+      committedTask.status === 'in_progress' &&
+      previousTask.status !== 'in_progress' &&
+      isAgentSwarmsEnabled()
+    ) {
+      await writeToMailbox(
+        'team-lead',
+        {
+          from: getAgentName() || 'team-lead',
+          text: JSON.stringify({
+            type: 'review_request',
+            taskId,
+            subject: committedTask.subject,
+            owner: committedTask.owner,
+            timestamp: new Date().toISOString(),
+          }),
+          timestamp: new Date().toISOString(),
         },
         taskListId,
       )

@@ -4,6 +4,7 @@ import { getConversationFindController } from '../search/conversationFindBridge'
 import { FindInPageModal } from '../search/FindInPageModal'
 import { useSettingsStore } from '../../stores/settingsStore'
 import { useTeamStore } from '@/stores/teamStore'
+import { teamsApi } from '@/api/teams'
 import type { TeamMember, TeamWorkbenchMessage, TeamWorkbenchSnapshot } from '../../types/team'
 import { AgentTeamsCommunicationFeed } from './AgentTeamsCommunicationFeed'
 import { formatWorkbenchMessageTime } from './agentTeamsModel'
@@ -557,6 +558,26 @@ describe('AgentTeamsCommunicationFeed', () => {
   })
 
   describe('member open buttons', () => {
+    it('pins a message: the button calls the API, the strip shows it, and unpinning removes it', async () => {
+      const setPinned = vi.fn().mockResolvedValue({ ok: true })
+      const original = (teamsApi as unknown as { setGroupMessagePinned?: unknown }).setGroupMessagePinned
+      ;(teamsApi as unknown as { setGroupMessagePinned: unknown }).setGroupMessagePinned = setPinned
+      try {
+        const base = [message({ id: 'p1', from: 'builder', to: 'lead', recipients: ['lead'], text: 'keep this decision' })]
+        const view = render(<AgentTeamsCommunicationFeed snapshot={snapshot(base)} />)
+        expect(screen.queryByTestId('agent-teams-pinned-strip')).toBeNull()
+        fireEvent.click(screen.getByTestId('agent-teams-message-p1-pin'))
+        await waitFor(() => expect(setPinned).toHaveBeenCalledWith('team-a', 'p1', true, ''))
+        // The API result refetches the workbench; mirror that with a pinned snapshot.
+        const pinned = { ...snapshot(base), pinnedMessageIds: ['p1'] }
+        view.rerender(<AgentTeamsCommunicationFeed snapshot={pinned} />)
+        expect(screen.getByTestId('agent-teams-pinned-strip').textContent).toContain('keep this decision')
+        fireEvent.click(within(screen.getByTestId('agent-teams-pinned-strip')).getByRole('button', { name: /Unpin|取消置顶|Unpin message/ }))
+        await waitFor(() => expect(setPinned).toHaveBeenLastCalledWith('team-a', 'p1', false, ''))
+      } finally {
+        ;(teamsApi as unknown as { setGroupMessagePinned: unknown }).setGroupMessagePinned = original
+      }
+    })
     it('opens the sender member session; unknown identities get no button', () => {
       const openMemberSession = vi.fn()
       const original = useTeamStore.getState().openMemberSession

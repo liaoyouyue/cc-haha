@@ -161,6 +161,18 @@ export async function handleTeamsApi(
       return Response.json(snapshot)
     }
 
+    // POST /api/teams/:name/messages/:messageId/pin  (pin or unpin one group message)
+    if (method === 'POST' && teamName && segments[3] === 'messages' && segments[4] && segments[5] === 'pin' && segments.length === 6) {
+      let raw: unknown
+      try { raw = await req.json() } catch { throw ApiError.badRequest('Invalid JSON body') }
+      if (!raw || typeof raw !== 'object') throw ApiError.badRequest('pinned and incarnationId are required')
+      const body = raw as Record<string, unknown>
+      if (typeof body.pinned !== 'boolean' || typeof body.incarnationId !== 'string' || !body.incarnationId) {
+        throw ApiError.badRequest('pinned and incarnationId are required')
+      }
+      await teamService.setGroupMessagePinned(teamName, decodeURIComponent(segments[4]), body.pinned, { incarnationId: body.incarnationId })
+      return Response.json({ ok: true })
+    }
     if (method === 'POST' && teamName && segments[3] === 'messages' && segments.length === 4) {
       let raw: unknown
       try { raw = await req.json() } catch { throw ApiError.badRequest('Invalid JSON body') }
@@ -169,8 +181,8 @@ export async function handleTeamsApi(
       if (typeof body.content !== 'string' || !body.content.trim() || body.content.length > 32_000 || typeof body.incarnationId !== 'string' || !body.incarnationId) {
         throw ApiError.badRequest('content and current team incarnationId are required')
       }
-      await teamService.sendGroupMessage(teamName, body.content, { incarnationId: body.incarnationId })
-      return Response.json({ ok: true })
+      const result = await teamService.sendGroupMessage(teamName, body.content, { incarnationId: body.incarnationId })
+      return Response.json(result?.undeliveredTo?.length ? { ok: true, undeliveredTo: result.undeliveredTo } : { ok: true })
     }
 
     // ── POST /api/teams/:name/members/:id/messages ─────────────────────────

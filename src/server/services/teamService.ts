@@ -148,6 +148,7 @@ export type TeamWorkbenchSnapshot = {
   team: TeamDetail
   tasks: TaskInfo[]
   messages: TeamWorkbenchMessage[]
+  pinnedMessageIds?: string[]
   deletedAt?: string
 }
 
@@ -1940,7 +1941,7 @@ export class TeamService {
     teamName: string,
     content: string,
     options: { incarnationId: string },
-  ): Promise<void> {
+  ): Promise<{ undeliveredTo: string[] }> {
     const text = content.trim()
     if (!text || text.length > 32_000) throw ApiError.badRequest('A group message of at most 32000 characters is required')
     this.pendingMemberMessages += 1
@@ -1951,17 +1952,60 @@ export class TeamService {
         if (teamIncarnationId(config) !== options.incarnationId) throw new ApiError(409, 'Team changed; reopen the current group', 'TEAM_CHANGED')
         const plan = await readTeamPlan(teamName)
         if (plan && (!plan.approvedSnapshot || !['running', 'launching'].includes(plan.state))) {
-          throw new ApiError(409, 'Approve the team roster before chatting', 'TEAM_NOT_APPROVED')
+          // A stopped team still has its approval on record: say what actually
+          // happened instead of asking the user to approve the roster again.
+          const stopped = plan.approvedSnapshot && plan.state !== 'review_pending' && plan.state !== 'draft'
+          throw new ApiError(409,
+            stopped ? 'This team is no longer running. Resume it before chatting.' : 'Approve the team roster before chatting',
+            stopped ? 'TEAM_NOT_RUNNING' : 'TEAM_NOT_APPROVED')
         }
         let target = config.members.find(member => member.agentId === config.leadAgentId)
         let body = text
+        const broadcastMatch = /^@(?:all|全体)(?=\s|[，。！？,:!?]|$)/i.exec(text)
         const addressed = text.startsWith('@')
+        if (broadcastMatch) {
+          body = text.slice(broadcastMatch[0].length).trim()
+          if (!body) throw ApiError.badRequest('Message content is required after @all')
+          if (body.startsWith('@')) throw ApiError.badRequest('Address one group member at a time')
+          // Same gate as a single @member: an approved roster limits recipients to
+          // approved teammates; with no plan file yet nothing is gated. The host never gets it.
+          const broadcastTargets = config.members.filter(member => (
+            member.agentId !== config.leadAgentId
+            && (!plan?.approvedSnapshot || plan.approvedSnapshot.members.some(approved => approved.name === member.name))
+          ))
+          if (broadcastTargets.length === 0) throw new ApiError(409, 'No approved members to address', 'TEAM_NOT_APPROVED')
+          const command = parseMemberCommand(body)
+          const unsupported = command && unsupportedMemberCommandReason(command)
+          if (unsupported) throw new ApiError(400, unsupported, 'MEMBER_COMMAND_UNSUPPORTED')
+          const messages = await this.readGroupChatMessages(config)
+          const context = messages.filter(message => message.kind !== 'system' && (message.from !== 'user' || message.id.startsWith('mailbox:team-chat:')))
+            .slice(-12).map(message => ({ from: message.from, text: message.text.slice(0, 2_000) }))
+          // One id shared by every copy, so the feed shows a single broadcast with all recipients.
+          const id = `team-chat:${crypto.randomUUID()}`
+          const payload = {
+            id, from: 'user', timestamp: new Date().toISOString(),
+            text: formatTeamChatMessage({ id, content: `@all ${body}` }, context),
+          }
+          const failed: string[] = []
+          for (const member of broadcastTargets) {
+            const delivered = await writeToMailbox(member.name, payload, teamName)
+            if (!delivered) failed.push(member.name)
+          }
+          if (failed.length === broadcastTargets.length) throw new ApiError(503, 'Could not deliver the group message. Try again.', 'MAILBOX_UNAVAILABLE')
+          if (failed.length > 0) console.warn(`[teamService] @all partially delivered; failed: ${failed.join(', ')}`)
+          return { undeliveredTo: failed }
+        }
         if (addressed) {
+          const rest = text.slice(1)
+          // Case-insensitive, and a CJK character may follow the name with no
+          // space ("@Writer你好"): only an ASCII identifier character without a
+          // separator means the user typed a different, unknown name.
           target = [...config.members].sort((left, right) => right.name.length - left.name.length).find(member => (
-            text.startsWith(`@${member.name}`) && /^(?:\s|[，。！？,:!?]|$)/.test(text.slice(member.name.length + 1))
+            rest.slice(0, member.name.length).toLowerCase() === member.name.toLowerCase()
+            && !/[A-Za-z0-9_-]/.test(rest.charAt(member.name.length))
           ))
           if (!target) throw ApiError.badRequest('Unknown @member; choose a member from this group')
-          body = text.slice(target.name.length + 1).trim()
+          body = rest.slice(target.name.length).replace(/^[\s，。！？,:!?；、：]+/, '')
           if (body.startsWith('@')) throw ApiError.badRequest('Address one group member at a time')
         }
         if (!target) throw ApiError.notFound('The group host is not available')
@@ -2006,8 +2050,12 @@ export class TeamService {
           ? entry.content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n') : ''
         if (entry.type === 'user') {
           const request = parseTeamChatMessage(text)
-          turn = request ? groupMessages.get(request.id) : undefined
-        } else if (entry.type === 'assistant' && turn && text.trim()) {
+          // A tool_result arrives as a 'user' entry with no text. Clearing the
+          // turn there dropped the member's answer after any tool call; only a
+          // real user message that is not a team-chat envelope ends the turn.
+          if (request) turn = groupMessages.get(request.id)
+          else if (text.trim()) turn = undefined
+        } else if (entry.type === 'assistant' && turn && text.trim() && !entry.parentToolUseId) {
           messages.push({
             id: `${turn.id}:reply:${entry.id}`, from: member.name, to: '*', recipients: [], kind: 'broadcast', text,
             timestamp: entry.timestamp,
@@ -2059,6 +2107,43 @@ export class TeamService {
    * must not know where any of these files live, and this method never marks an
    * inbox entry as read or otherwise mutates CLI state.
    */
+  private pinsPath(teamName: string): string {
+    return path.join(this.getTeamsDir(), teamName, 'pins.json')
+  }
+
+  private async readPinnedMessageIds(teamName: string): Promise<string[]> {
+    try {
+      const raw: unknown = JSON.parse(await fs.readFile(this.pinsPath(teamName), 'utf8'))
+      return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []
+    } catch {
+      return []
+    }
+  }
+
+  /** Pin or unpin one group message. Pins are shared by the whole team. */
+  async setGroupMessagePinned(teamName: string, messageId: string, pinned: boolean, options: { incarnationId: string }): Promise<void> {
+    if (!messageId || messageId.length > 200) throw ApiError.badRequest('A valid message id is required')
+    await withTaskListLifecycleLock(getCanonicalTeamTaskListId(teamName), async () => {
+      const config = await this.loadTeamConfig(teamName)
+      if (teamIncarnationId(config) !== options.incarnationId) throw new ApiError(409, 'Team changed; reopen the current group', 'TEAM_CHANGED')
+      const messages = await this.readGroupChatMessages(config)
+      if (!messages.some(message => message.id === messageId)) throw ApiError.notFound('Group message not found')
+      const current = new Set(await this.readPinnedMessageIds(teamName))
+      if (pinned) current.add(messageId)
+      else current.delete(messageId)
+      const file = this.pinsPath(teamName)
+      await fs.mkdir(path.dirname(file), { recursive: true })
+      const temporary = `${file}.tmp.${process.pid}.${Date.now()}`
+      try {
+        await fs.writeFile(temporary, JSON.stringify([...current], null, 2), 'utf8')
+        await fs.rename(temporary, file)
+      } catch (error) {
+        await fs.unlink(temporary).catch(() => {})
+        throw error
+      }
+    })
+  }
+
   async getWorkbench(name: string): Promise<TeamWorkbenchSnapshot> {
     const antigravityNativeId = nativeSessionIdFromSwarmTeamName(name)
     if (antigravityNativeId) {
@@ -2093,7 +2178,8 @@ export class TeamService {
           return left.id.localeCompare(right.id)
         })
       const messages = await this.readGroupChatMessages(config)
-      const canonical = JSON.stringify({ team, tasks, messages })
+      const pinnedMessageIds = await this.readPinnedMessageIds(name)
+      const canonical = JSON.stringify({ team, tasks, messages, pinnedMessageIds })
 
       const snapshot: TeamWorkbenchSnapshot = {
         version: hash(canonical),
@@ -2105,6 +2191,7 @@ export class TeamService {
         team,
         tasks,
         messages,
+        pinnedMessageIds,
       }
       await this.archiveWorkbenchSnapshot(snapshot)
       return snapshot
@@ -3246,14 +3333,16 @@ export class TeamService {
       entry.durationMs >= 0
         ? entry.durationMs
         : undefined
+    // Real transcripts persist the subagent link as parent_tool_use_id (snake_case).
+    const parentToolUseId = typeof entry.parentToolUseId === 'string'
+      ? entry.parentToolUseId
+      : typeof entry.parent_tool_use_id === 'string' ? entry.parent_tool_use_id : undefined
     const transcriptMessage: TranscriptMessage = {
       id: (entry.uuid as string) || crypto.randomUUID(),
       type: entryType as TranscriptMessage['type'],
       content,
       timestamp: (entry.timestamp as string) || new Date().toISOString(),
-      ...(typeof entry.parentToolUseId === 'string'
-        ? { parentToolUseId: entry.parentToolUseId }
-        : {}),
+      ...(parentToolUseId ? { parentToolUseId } : {}),
       ...(model ? { model } : {}),
       ...(entry.toolUseResult !== undefined ? { toolUseResult: entry.toolUseResult } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),

@@ -1,5 +1,5 @@
-import { memo, useMemo, useRef, useState, type KeyboardEvent } from 'react'
-import { ArrowRight, ArrowUp, Megaphone, MessageSquare, Settings2, SquareArrowOutUpRight } from 'lucide-react'
+import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react'
+import { ArrowRight, ArrowUp, Megaphone, MessageSquare, Pin, PinOff, Settings2, SquareArrowOutUpRight } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { IconButton } from '@/components/ui/IconButton'
 import { teamsApi } from '@/api/teams'
@@ -23,6 +23,13 @@ import {
 type TranslationFn = ReturnType<typeof useTranslation>
 type FeedCategory = 'assignment' | 'peer' | 'report' | 'system'
 type FeedFilter = 'all' | FeedCategory
+
+/** The synthetic @all candidate in the mention picker; not a real member. */
+const ALL_MENTION = { agentId: '__all__', name: 'all', role: '' } as const
+type MentionCandidate = TeamMember | typeof ALL_MENTION
+function isAllMention(candidate: MentionCandidate): candidate is typeof ALL_MENTION {
+  return candidate.agentId === ALL_MENTION.agentId
+}
 
 /** Beyond this the body collapses behind a "show more" toggle. */
 const COLLAPSED_BODY_CHARS = 260
@@ -201,6 +208,7 @@ export function AgentTeamsCommunicationFeed({
 }) {
   const t = useTranslation()
   const [filter, setFilter] = useState<FeedFilter>('all')
+  const [pinError, setPinError] = useState<string | null>(null)
 
   const rows = useMemo(() => snapshot.messages
     .map((message): ParsedMessageRow => {
@@ -251,6 +259,14 @@ export function AgentTeamsCommunicationFeed({
     }
     return collapsed
   }, [filteredRows])
+  const pinnedIds = useMemo(() => new Set(snapshot.pinnedMessageIds ?? []), [snapshot.pinnedMessageIds])
+  const pinnedRows = useMemo(() => rows.filter(row => pinnedIds.has(row.message.id)), [pinnedIds, rows])
+  const togglePin = useCallback((messageId: string, pinned: boolean) => {
+    setPinError(null)
+    teamsApi.setGroupMessagePinned(snapshot.team.name, messageId, pinned, snapshot.team.incarnationId ?? '')
+      .then(() => useTeamStore.getState().fetchWorkbench(snapshot.team.name))
+      .catch(() => setPinError(t('agentTeams.communication.pinFailed')))
+  }, [snapshot.team.incarnationId, snapshot.team.name, t])
   const reveal = useProgressiveReveal(visibleRows.length, filter)
   const mountedRows = visibleRows.slice(0, reveal.limit)
   useTranscriptFind({
@@ -313,6 +329,36 @@ export function AgentTeamsCommunicationFeed({
         </div>
       </div>
 
+      {pinError ? (
+        <p role="alert" className="px-3.5 pt-1 text-[11px] text-[var(--color-error)]">
+          {pinError}
+        </p>
+      ) : null}
+      {pinnedRows.length > 0 ? (
+        <div data-testid="agent-teams-pinned-strip" className="border-b border-[var(--color-border)] px-3.5 py-2">
+          <div className="mb-1 text-[11px] font-semibold text-[var(--color-text-secondary)]">
+            {t('agentTeams.communication.pinnedTitle')}
+          </div>
+          <ul className="flex flex-col gap-1">
+            {pinnedRows.map(({ message }) => (
+              <li key={message.id} className="flex min-w-0 items-center gap-2 text-xs">
+                <span className="shrink-0 font-semibold text-[var(--color-text-secondary)]">{message.from}</span>
+                <span className="min-w-0 flex-1 truncate text-[var(--color-text-tertiary)]">
+                  {message.text.replace(/\s+/g, ' ').trim().slice(0, 80)}
+                </span>
+                <button
+                  type="button"
+                  aria-label={t('agentTeams.communication.unpin')}
+                  onClick={() => togglePin(message.id, false)}
+                  className="shrink-0 rounded-[var(--radius-sm)] p-0.5 text-[var(--color-text-tertiary)] outline-none hover:text-[var(--color-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+                >
+                  <PinOff size={12} strokeWidth={1.75} aria-hidden="true" />
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      ) : null}
       <div ref={reveal.scrollRootRef} className="scrollbar-autohide min-h-0 flex-1 overflow-y-auto">
         {visibleRows.length === 0 ? (
           <div className="flex min-h-28 items-center justify-center px-6 text-center text-[11px] leading-5 text-[var(--color-text-tertiary)]">
@@ -330,6 +376,8 @@ export function AgentTeamsCommunicationFeed({
                 isLatest={index === 0}
                 snapshot={snapshot}
                 onFocusTask={onFocusTask}
+                pinned={pinnedIds.has(message.id)}
+                onTogglePin={togglePin}
                 t={t}
               />
             ))}
@@ -366,6 +414,7 @@ function CommunicationComposer({
   const [text, setText] = useState('')
   const [sending, setSending] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const [undelivered, setUndelivered] = useState<string[]>([])
   const [activeIndex, setActiveIndex] = useState(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const members = snapshot.team.members
@@ -373,18 +422,20 @@ function CommunicationComposer({
   // A trailing `@query` that the user is still typing drives the picker.
   const mentionQuery = /@([^\s@]*)$/.exec(text)?.[1] ?? null
   const pickerOpen = mentionQuery !== null && !sending
-  const matches = useMemo(() => {
+  const matches = useMemo<Array<TeamMember | typeof ALL_MENTION>>(() => {
     if (mentionQuery === null) return []
     const query = mentionQuery.toLowerCase()
-    return members.filter((member) => {
+    const people = members.filter((member) => {
       const name = memberDisplayName(member).toLowerCase()
       return !query || name.includes(query) || member.agentId.toLowerCase().includes(query)
     })
+    const broadcast = !query || 'all'.includes(query) ? [ALL_MENTION] : []
+    return [...broadcast, ...people]
   }, [members, mentionQuery])
   const active = matches[Math.min(activeIndex, Math.max(0, matches.length - 1))]
 
-  const pick = (member: TeamMember) => {
-    setText((current) => current.replace(/@([^\s@]*)$/, `@${memberDisplayName(member)} `))
+  const pick = (member: TeamMember | typeof ALL_MENTION) => {
+    setText((current) => current.replace(/@([^\s@]*)$/, `@${isAllMention(member) ? 'all' : memberDisplayName(member)} `))
     setActiveIndex(0)
     inputRef.current?.focus()
   }
@@ -395,8 +446,10 @@ function CommunicationComposer({
     setSending(true)
     setError(null)
     try {
-      await teamsApi.sendGroupMessage(snapshot.team.name, body, snapshot.team.incarnationId ?? '')
+      const result = await teamsApi.sendGroupMessage(snapshot.team.name, body, snapshot.team.incarnationId ?? '')
       setText('')
+      // The message reached everyone else; say who did not get it instead of resending.
+      setUndelivered(result.undeliveredTo ?? [])
     } catch {
       // Keep the draft so the send can be retried; one delivery means a retry
       // never duplicates the message into other members' mailboxes.
@@ -459,10 +512,10 @@ function CommunicationComposer({
                 ].join(' ')}
               >
                 <span className="min-w-0 truncate font-mono text-xs">
-                  {memberDisplayName(member)}
+                  {isAllMention(member) ? 'all' : memberDisplayName(member)}
                 </span>
                 <span className="min-w-0 truncate text-[11px] text-[var(--color-text-tertiary)]">
-                  {member.role}
+                  {member === ALL_MENTION ? '' : member.role}
                 </span>
               </button>
             </li>
@@ -501,6 +554,11 @@ function CommunicationComposer({
           {error}
         </p>
       ) : null}
+      {undelivered.length > 0 ? (
+        <p data-testid="agent-teams-undelivered" className="mt-1 text-[11px] text-[var(--color-text-tertiary)]">
+          {t('agentTeams.communication.undelivered', { names: undelivered.join(', ') })}
+        </p>
+      ) : null}
     </div>
   )
 }
@@ -517,6 +575,8 @@ const FeedRow = memo(function FeedRow({
   isLatest,
   snapshot,
   onFocusTask,
+  pinned,
+  onTogglePin,
   t,
 }: {
   message: TeamWorkbenchMessage
@@ -527,6 +587,8 @@ const FeedRow = memo(function FeedRow({
   isLatest: boolean
   snapshot: TeamWorkbenchSnapshot
   onFocusTask?: (taskId: string | null) => void
+  pinned: boolean
+  onTogglePin: (messageId: string, pinned: boolean) => void
   t: TranslationFn
 }) {
   const [expanded, setExpanded] = useState(false)
@@ -610,7 +672,7 @@ const FeedRow = memo(function FeedRow({
   const Icon = transportIcon(message.kind)
 
   return (
-    <article {...rowProps} className="relative px-3.5 py-3">
+    <article {...rowProps} className="relative mx-auto w-full max-w-[880px] px-6 py-3.5">
       {isLatest ? (
         <span className="absolute bottom-3 left-0 top-3 w-0.5 rounded-r-full bg-[var(--color-info)]" aria-hidden="true" />
       ) : null}
@@ -663,12 +725,22 @@ const FeedRow = memo(function FeedRow({
                 ×{repeats}
               </span>
             ) : null}
+            <button
+              type="button"
+              data-testid={`agent-teams-message-${message.id}-pin`}
+              aria-pressed={pinned}
+              aria-label={pinned ? t('agentTeams.communication.unpin') : t('agentTeams.communication.pin')}
+              onClick={() => onTogglePin(message.id, !pinned)}
+              className="ml-auto shrink-0 rounded-[var(--radius-sm)] p-0.5 text-[var(--color-text-tertiary)] outline-none hover:text-[var(--color-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+            >
+              {pinned ? <PinOff size={12} strokeWidth={1.75} aria-hidden="true" /> : <Pin size={12} strokeWidth={1.75} aria-hidden="true" />}
+            </button>
           </div>
 
           <div
             data-testid={`agent-teams-message-${message.id}-body`}
             data-collapsed={collapsed ? 'true' : 'false'}
-            className="relative mt-1 inline-block max-w-full rounded-[var(--radius-card-inner)] rounded-tl-none border border-[var(--color-border)] bg-[var(--color-surface-container-low)] px-3 py-2 text-[13px] leading-[1.55] text-[var(--color-text-primary)]"
+            className="relative mt-1.5 inline-block max-w-full rounded-2xl rounded-tl-sm bg-[var(--color-surface-container-low)] px-3.5 py-2.5 text-[13px] leading-[1.6] text-[var(--color-text-primary)]"
           >
             <div className={collapsed ? 'max-h-[148px] overflow-hidden' : ''}>
               <MarkdownRenderer

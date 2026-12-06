@@ -712,6 +712,7 @@ export type WorkbenchMessageBody =
 const NARRATED_PROTOCOL_TYPES = new Set([
   ...AGENT_LIFECYCLE_TYPES,
   'shutdown_response',
+  'review_request',
 ])
 
 const LIFECYCLE_DETAIL_FIELDS = ['idleReason', 'reason', 'detail', 'message'] as const
