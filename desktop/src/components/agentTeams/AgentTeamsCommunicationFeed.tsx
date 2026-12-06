@@ -342,7 +342,7 @@ export function AgentTeamsCommunicationFeed({
           <ul className="flex flex-col gap-1">
             {pinnedRows.map(({ message }) => (
               <li key={message.id} className="flex min-w-0 items-center gap-2 text-xs">
-                <span className="shrink-0 font-semibold text-[var(--color-text-secondary)]">{message.from}</span>
+                <span className="shrink-0 font-semibold text-[var(--color-text-secondary)]">{localizeMemberName(message.from, t)}</span>
                 <span className="min-w-0 flex-1 truncate text-[var(--color-text-tertiary)]">
                   {message.text.replace(/\s+/g, ' ').trim().slice(0, 80)}
                 </span>
@@ -396,6 +396,14 @@ export function AgentTeamsCommunicationFeed({
 /** A teammate's display name: its role name, or the bare part of `name@team`. */
 function memberDisplayName(member: TeamMember): string {
   return member.name ?? member.agentId.split('@')[0] ?? member.agentId
+}
+
+/** Show a Chinese label for known role ids; user-chosen names pass through. */
+function localizeMemberName(name: string, t: TranslationFn): string {
+  const key = `agentTeams.preset.role.${name.toLowerCase()}` as Parameters<TranslationFn>[0]
+  const translated = t(key)
+  // The i18n helper echoes the key when it has no entry; that means unknown name.
+  return translated === key ? name : translated
 }
 
 /**
@@ -512,7 +520,7 @@ function CommunicationComposer({
                 ].join(' ')}
               >
                 <span className="min-w-0 truncate font-mono text-xs">
-                  {isAllMention(member) ? 'all' : memberDisplayName(member)}
+                  {isAllMention(member) ? 'all' : localizeMemberName(memberDisplayName(member), t)}
                 </span>
                 <span className="min-w-0 truncate text-[11px] text-[var(--color-text-tertiary)]">
                   {member === ALL_MENTION ? '' : member.role}
@@ -695,7 +703,7 @@ const FeedRow = memo(function FeedRow({
               className="min-w-0 truncate text-[11px] font-semibold"
               style={{ color: senderParticipant.accent }}
             >
-              {message.from}
+              {localizeMemberName(message.from, t)}
             </span>
             <time
               dateTime={message.timestamp}
@@ -791,7 +799,7 @@ const FeedRow = memo(function FeedRow({
                 >
                   <Megaphone size={10} strokeWidth={1.75} aria-hidden="true" />
                   <span className="min-w-0 truncate font-mono text-[10px]">
-                    {recipient}
+                    {localizeMemberName(recipient, t)}
                   </span>
                 </span>
               )}
@@ -881,7 +889,7 @@ function ParticipantFigure({
             data-testid={nameTestId}
             className="min-w-0 truncate font-mono text-[11px] font-medium text-[var(--color-text-secondary)]"
           >
-            {name}
+            {localizeMemberName(name, t)}
           </span>
           {onOpen ? (
             <button

@@ -27,26 +27,72 @@ export function withAgentTeamRequest(content: string): string {
  * instruction tells the model to staff that exact roster instead of deciding
  * one itself. Same tag wrapper, so transcript reload strips it the same way.
  */
-export type AgentTeamPresetKey = 'debug' | 'review' | 'feature' | 'custom'
+export type AgentTeamPresetKey = 'debug' | 'review' | 'feature' | 'wechat' | 'miniprogram' | 'cchh' | 'ops' | 'research' | 'custom'
+
+/** One hand-picked teammate: a role the model must staff, optionally on a chosen model. */
+export type AgentTeamRosterEntry = {
+  role: string
+  model?: string
+}
 
 export const AGENT_TEAM_PRESETS: ReadonlyArray<{
   key: AgentTeamPresetKey
+  /** Default roster shown in the picker; the user can rename / add / remove rows. */
+  roster: AgentTeamRosterEntry[]
   instruction: string
 }> = [
   {
     key: 'debug',
+    roster: [{ role: 'team-debugger' }, { role: 'team-debugger' }, { role: 'team-debugger' }],
     instruction: 'Use an Agent Team to debug: spawn 3 team-debugger agents, each investigating a different hypothesis, '
       + 'and have them report evidence to the lead who synthesizes the root cause.',
   },
   {
     key: 'review',
+    roster: [{ role: 'team-reviewer' }, { role: 'team-reviewer' }, { role: 'team-reviewer' }],
     instruction: 'Use an Agent Team to review: spawn 3 team-reviewer agents covering security, performance, and architecture, '
       + 'then merge their findings into one verdict list.',
   },
   {
     key: 'feature',
+    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-implementer' }],
     instruction: 'Use an Agent Team to build: spawn 1 team-lead agent plus 2 team-implementer agents with clear file-ownership boundaries, '
       + 'and verify integration when they finish.',
+  },
+  {
+    key: 'wechat',
+    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-reviewer' }, { role: 'team-implementer' }],
+    instruction: 'Use an Agent Team for WeChat official-account work: spawn a topic-planner (选题), a writer (写稿), '
+      + 'a reviewer (审稿), and a formatter (排版). The topic-planner proposes titles and angles, the writer drafts, '
+      + 'the reviewer checks compliance and typos, and the formatter produces the final HTML. Coordinate through the lead.',
+  },
+  {
+    key: 'miniprogram',
+    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-implementer' }, { role: 'team-reviewer' }],
+    instruction: 'Use an Agent Team for mini-program work: spawn a frontend-dev (前端), a backend-dev (后端), '
+      + 'and a tester (测试). The frontend-dev handles WXML/WXSS/JS, the backend-dev handles CloudBase functions and data, '
+      + 'and the tester verifies on real device or simulator. Coordinate through the lead.',
+  },
+  {
+    key: 'cchh',
+    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-reviewer' }, { role: 'team-implementer' }],
+    instruction: 'Use an Agent Team for CCHH fork development: spawn an architect (架构), an implementer (实现), '
+      + 'a tester (测试), and a docs-writer (文档). The architect reviews the change against upstream, the implementer writes code, '
+      + 'the tester runs the suite, and the docs-writer updates README and patch ledger. Coordinate through the lead.',
+  },
+  {
+    key: 'ops',
+    roster: [{ role: 'team-lead' }, { role: 'team-debugger' }, { role: 'team-implementer' }, { role: 'team-reviewer' }],
+    instruction: 'Use an Agent Team for ops/incident work: spawn a diagnostician (排查), a fixer (修复), '
+      + 'and a verifier (验证). The diagnostician reads logs and reproduces the issue, the fixer applies the minimal patch, '
+      + 'and the verifier confirms the fix on the live instance. Coordinate through the lead.',
+  },
+  {
+    key: 'research',
+    roster: [{ role: 'team-lead' }, { role: 'team-implementer' }, { role: 'team-reviewer' }],
+    instruction: 'Use an Agent Team for research: spawn a searcher (搜索), an analyst (分析), and a summarizer (总结). '
+      + 'The searcher gathers sources, the analyst compares and extracts key points, and the summarizer produces the final brief. '
+      + 'Coordinate through the lead.',
   },
 ]
 
@@ -58,12 +104,6 @@ export function agentTeamPresetInstruction(key: AgentTeamPresetKey | null): stri
 export function withAgentTeamPresetRequest(key: AgentTeamPresetKey | null, content: string): string {
   const block = `${OPEN_TAG}\n${agentTeamPresetInstruction(key)}\n${CLOSE_TAG}`
   return content ? `${block}\n\n${content}` : block
-}
-
-/** One hand-picked teammate: a role the model must staff, optionally on a chosen model. */
-export type AgentTeamRosterEntry = {
-  role: string
-  model?: string
 }
 
 /**

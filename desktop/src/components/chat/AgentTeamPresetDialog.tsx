@@ -1,10 +1,10 @@
 import { useState } from 'react'
-import { Bug, Plus, SearchCheck, Users, Shuffle, X } from 'lucide-react'
+import { Bug, Plus, SearchCheck, Users, Shuffle, X, MessageSquareText, Smartphone, Code2, Wrench, BookOpen } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
 import { useTranslation } from '@/i18n'
 import { ActionDialog } from '@/components/ui/ActionDialog'
 import { ModelSelector } from '@/components/controls/ModelSelector'
-import type { AgentTeamPresetKey, AgentTeamRosterEntry } from '@/lib/agentTeamRequest'
+import { AGENT_TEAM_PRESETS, type AgentTeamPresetKey, type AgentTeamRosterEntry } from '@/lib/agentTeamRequest'
 import type { RuntimeSelection } from '@/types/runtime'
 
 type Formation = {
@@ -18,6 +18,11 @@ const FORMATIONS: Formation[] = [
   { key: 'debug', icon: Bug, labelKey: 'agentTeams.preset.debug', descKey: 'agentTeams.preset.debugDesc' },
   { key: 'review', icon: SearchCheck, labelKey: 'agentTeams.preset.review', descKey: 'agentTeams.preset.reviewDesc' },
   { key: 'feature', icon: Users, labelKey: 'agentTeams.preset.feature', descKey: 'agentTeams.preset.featureDesc' },
+  { key: 'wechat', icon: MessageSquareText, labelKey: 'agentTeams.preset.wechat', descKey: 'agentTeams.preset.wechatDesc' },
+  { key: 'miniprogram', icon: Smartphone, labelKey: 'agentTeams.preset.miniprogram', descKey: 'agentTeams.preset.miniprogramDesc' },
+  { key: 'cchh', icon: Code2, labelKey: 'agentTeams.preset.cchh', descKey: 'agentTeams.preset.cchhDesc' },
+  { key: 'ops', icon: Wrench, labelKey: 'agentTeams.preset.ops', descKey: 'agentTeams.preset.opsDesc' },
+  { key: 'research', icon: BookOpen, labelKey: 'agentTeams.preset.research', descKey: 'agentTeams.preset.researchDesc' },
   { key: 'custom', icon: Shuffle, labelKey: 'agentTeams.preset.custom', descKey: 'agentTeams.preset.customDesc' },
 ]
 
@@ -32,12 +37,10 @@ type Draft = { role: string, runtime: RuntimeSelection | undefined }
  */
 export function AgentTeamPresetDialog({
   open,
-  onPick,
   onPickRoster,
   onClose,
 }: {
   open: boolean
-  onPick: (key: AgentTeamPresetKey | null) => void
   onPickRoster: (roster: AgentTeamRosterEntry[]) => void
   onClose: () => void
 }) {
@@ -64,6 +67,18 @@ export function AgentTeamPresetDialog({
     setDraft([{ role: 'team-lead', runtime: undefined }])
   }
 
+  // Picking a formation pre-fills the editable roster below; the user can
+  // rename rows, add people, or trim the team before actually opening the group.
+  const applyPreset = (key: AgentTeamPresetKey | null) => {
+    if (key === null || key === 'custom') {
+      setDraft([{ role: 'team-lead', runtime: undefined }])
+      return
+    }
+    const preset = AGENT_TEAM_PRESETS.find(p => p.key === key)
+    if (!preset) return
+    setDraft(preset.roster.map(entry => ({ role: entry.role, runtime: undefined })))
+  }
+
   return (
     <ActionDialog
       open={open}
@@ -82,7 +97,7 @@ export function AgentTeamPresetDialog({
                 key={labelKey}
                 type="button"
                 data-testid={`agent-team-preset-${key ?? 'custom'}`}
-                onClick={() => onPick(key)}
+                onClick={() => applyPreset(key)}
                 className="flex flex-col items-start gap-1 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-3 py-2.5 text-left outline-none transition-[border-color,background-color] duration-150 hover:border-[var(--color-border-focus)] hover:bg-[var(--color-surface-hover)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
               >
                 <span className="inline-flex items-center gap-1.5 text-[13px] font-semibold text-[var(--color-text-primary)]">
@@ -122,7 +137,7 @@ export function AgentTeamPresetDialog({
                     className="h-8 shrink-0 rounded-[var(--radius-control)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2 text-[11px] text-[var(--color-text-primary)] outline-none focus:border-[var(--color-border-focus)]"
                   >
                     {ROLE_OPTIONS.map(role => (
-                      <option key={role} value={role}>{role}</option>
+                      <option key={role} value={role}>{t(`agentTeams.preset.role.${role}`)}</option>
                     ))}
                   </select>
                   <div className="min-w-0 flex-1">

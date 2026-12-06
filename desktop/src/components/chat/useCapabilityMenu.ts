@@ -172,7 +172,6 @@ export function useCapabilityMenu(options: {
   disarmAgentTeam(): void
   agentTeamPresetDialog: {
     open: boolean
-    onPick: (key: AgentTeamPresetKey | null) => void
     onPickRoster: (roster: AgentTeamRosterEntry[]) => void
     onClose: () => void
   }
@@ -452,12 +451,6 @@ export function useCapabilityMenu(options: {
   // formation or a hand-picked roster arms the switch; dismissing arms nothing.
   const agentTeamPresetDialog = {
     open: presetDialogOpen,
-    onPick: (key: AgentTeamPresetKey | null) => {
-      setPresetDialogOpen(false)
-      setAgentTeamPreset(key)
-      setAgentTeamRoster([])
-      setArmed(true)
-    },
     onPickRoster: (roster: AgentTeamRosterEntry[]) => {
       setPresetDialogOpen(false)
       setAgentTeamPreset('custom')

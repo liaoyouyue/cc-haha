@@ -193,13 +193,13 @@ describe('useCapabilityMenu', () => {
     dismissAgentTeamsNotice()
     const { result, rerender } = renderMenu()
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
-    act(() => result.current.agentTeamPresetDialog.onPick('debug'))
+    act(() => result.current.agentTeamPresetDialog.onPickRoster([{ role: 'team-debugger' }, { role: 'team-debugger' }, { role: 'team-debugger' }]))
     expect(result.current.agentTeamArmed).toBe(true)
     act(() => result.current.disarmAgentTeam())
     expect(result.current.agentTeamArmed).toBe(false)
 
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
-    act(() => result.current.agentTeamPresetDialog.onPick('debug'))
+    act(() => result.current.agentTeamPresetDialog.onPickRoster([{ role: 'team-debugger' }, { role: 'team-debugger' }, { role: 'team-debugger' }]))
     act(() => useSettingsStore.setState({ agentTeamsEnabled: false }))
     rerender()
     expect(result.current.agentTeamArmed).toBe(false)
@@ -425,7 +425,7 @@ describe('the Agent mode row', () => {
       open: true, cwd: '/repo', references: [], handlers: handlers(), agentProfile: { value: 'standard', onChange },
     }))
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
-    act(() => result.current.agentTeamPresetDialog.onPick('debug'))
+    act(() => result.current.agentTeamPresetDialog.onPickRoster([{ role: 'team-debugger' }, { role: 'team-debugger' }, { role: 'team-debugger' }]))
     expect(result.current.agentTeamArmed).toBe(true)
 
     act(() => result.current.onAction({ type: 'setAgentProfile', profile: 'lean' }))
@@ -486,7 +486,7 @@ describe('the Agent mode row', () => {
     expect(teamRow).toMatchObject({ action: { type: 'toggleAgentTeam' }, switch: { checked: false, disabled: false } })
 
     act(() => result.current.onAction({ type: 'toggleAgentTeam' }))
-    act(() => result.current.agentTeamPresetDialog.onPick('debug'))
+    act(() => result.current.agentTeamPresetDialog.onPickRoster([{ role: 'team-debugger' }, { role: 'team-debugger' }, { role: 'team-debugger' }]))
     expect(result.current.agentTeamArmed).toBe(true)
 
     act(() => result.current.disarmAgentTeam())
