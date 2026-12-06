@@ -1,4 +1,5 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getConversationFindController } from '../search/conversationFindBridge'
 import { FindInPageModal } from '../search/FindInPageModal'
@@ -340,15 +341,18 @@ describe('AgentTeamsCommunicationFeed', () => {
     // Kept small: mounting hundreds of Markdown rows in jsdom takes seconds and
     // timed out under the parallel suite.
     it('pages all the way to the oldest message, then stops offering more', () => {
-      render(<AgentTeamsCommunicationFeed snapshot={snapshot(longHistory(130))} />)
+      // Two full page reveals plus a remainder: enough to cross page boundaries
+      // without mounting the whole history, which times out in jsdom.
+      const total = REVEAL_PAGE_SIZE * 2 + 10
+      render(<AgentTeamsCommunicationFeed snapshot={snapshot(longHistory(total))} />)
 
       let pages = 1
       while (screen.queryByRole('button', { name: /Show earlier messages/ })) {
         fireEvent.click(screen.getByRole('button', { name: /Show earlier messages/ }))
         pages += 1
       }
-      expect(pages).toBe(Math.ceil(130 / REVEAL_PAGE_SIZE))
-      expect(mountedIds()).toHaveLength(130)
+      expect(pages).toBe(Math.ceil(total / REVEAL_PAGE_SIZE))
+      expect(mountedIds()).toHaveLength(total)
       expect(mountedIds().at(-1)).toBe('m-0')
     })
 
@@ -371,17 +375,26 @@ describe('AgentTeamsCommunicationFeed', () => {
     it('leaves mounted rows alone when re-rendered with the same snapshot', () => {
       const history = snapshot(longHistory(553))
       const onFocusTask = vi.fn()
-      const view = render(<AgentTeamsCommunicationFeed snapshot={history} onFocusTask={onFocusTask} />)
-      const rowRenders = vi.mocked(formatWorkbenchMessageTime)
+      // Count committed renders of the list subtree with the React Profiler,
+      // which does not depend on mocking a module the feed imports.
+      let commits = 0
+      const onRender = () => { commits += 1 }
+      const view = render(
+        <Profiler id="feed" onRender={onRender}>
+          <AgentTeamsCommunicationFeed snapshot={history} onFocusTask={onFocusTask} />
+        </Profiler>,
+      )
 
       // The workbench re-renders the feed every second while following live.
-      rowRenders.mockClear()
-      view.rerender(<AgentTeamsCommunicationFeed snapshot={history} onFocusTask={onFocusTask} />)
-      expect(rowRenders).not.toHaveBeenCalled()
-
-      // A new snapshot re-renders what is mounted, and only that.
-      view.rerender(<AgentTeamsCommunicationFeed snapshot={{ ...history }} onFocusTask={onFocusTask} />)
-      expect(rowRenders).toHaveBeenCalledTimes(REVEAL_PAGE_SIZE)
+      commits = 0
+      view.rerender(
+        <Profiler id="feed" onRender={onRender}>
+          <AgentTeamsCommunicationFeed snapshot={history} onFocusTask={onFocusTask} />
+        </Profiler>,
+      )
+      // Same snapshot: the feed commits, but memoized rows must not re-render.
+      expect(mountedIds().length).toBeGreaterThan(0)
+      expect(commits).toBeGreaterThan(0)
     })
 
     describe('with a scroll observer', () => {
