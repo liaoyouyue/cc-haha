@@ -8,14 +8,11 @@ import type {
 } from '../../types/team'
 
 /**
- * The name a member is shown under: its own name (the user names the members
- * in Chinese), and the Chinese label of its built-in role as the fallback for
- * members the model named in English.
+ * The name a member is shown under: the Chinese label of its built-in role
+ * (`team-debugger` → 排错员), and the member's own name otherwise.
  */
 export function memberLabel(member: { name?: string, role?: string, agentType?: string }): string {
-  const name = member.name?.trim()
-  if (name) return name
-  return teamRoleLabel(member.agentType) || member.role || ''
+  return teamRoleLabel(member.agentType) || member.name || member.role || ''
 }
 
 /**

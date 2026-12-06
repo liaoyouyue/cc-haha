@@ -407,12 +407,11 @@ function memberDisplayName(member: TeamMember): string {
 }
 
 /**
- * The Chinese label of a member: the member's own name (the user names them
- * in Chinese), and the role label only for members the model named in English.
+ * The Chinese label of a member: the label of its role when it has one, so
+ * `team-debugger` reads as 排错员. Names the user chose pass through.
  */
 function localizeMemberName(member: TeamMember): string {
-  const name = memberDisplayName(member).trim()
-  return name || teamRoleLabel(member.agentType) || member.role || ''
+  return teamRoleLabel(member.agentType) || memberDisplayName(member)
 }
 
 /**
