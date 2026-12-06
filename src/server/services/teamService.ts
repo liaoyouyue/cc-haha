@@ -39,7 +39,7 @@ import {
   withTaskListLifecycleLock,
 } from '../../utils/tasks.js'
 import type { TaskListLifecycleState } from '../../utils/tasks.js'
-import { cleanupTeamDirectories } from '../../utils/swarm/teamHelpers.js'
+import { cleanupTeamDirectories, sanitizeName } from '../../utils/swarm/teamHelpers.js'
 import { parseMemberCommand, unsupportedMemberCommandReason } from '../../utils/swarm/memberCommand.js'
 import { readTeamPlan } from '../../utils/swarm/teamPlanStore.js'
 import { formatTeamChatMessage, parseTeamChatMessage } from '../../utils/swarm/teamChat.js'
@@ -2108,7 +2108,7 @@ export class TeamService {
    * inbox entry as read or otherwise mutates CLI state.
    */
   private pinsPath(teamName: string): string {
-    return path.join(this.getTeamsDir(), teamName, 'pins.json')
+    return path.join(this.getTeamsDir(), sanitizeName(teamName), 'pins.json')
   }
 
   private async readPinnedMessageIds(teamName: string): Promise<string[]> {
