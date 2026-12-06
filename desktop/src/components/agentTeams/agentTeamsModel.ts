@@ -86,12 +86,20 @@ const WORKER_AVATARS: Array<{
 }> = [
   { key: 'release-engineer', matches: /release|\bbuild\b|package|deploy|\bops\b|\bci\b|ship/ },
   { key: 'security-reviewer', matches: /security|secure|audit|risk|threat|review/ },
-  { key: 'qa-engineer', matches: /\bqa\b|test|quality|verify|verification/ },
+  { key: 'qa-engineer', matches: /\bqa\b|test|quality|verify|verification|debug/ },
   { key: 'ui-designer', matches: /\bui\b|\bux\b|frontend|desktop|design|theme|accessib/ },
-  { key: 'server-engineer', matches: /server|backend|\bapi\b|runtime|watcher|service|contract/ },
+  { key: 'server-engineer', matches: /server|backend|\bapi\b|runtime|watcher|service|contract|implement|develop/ },
   { key: 'data-analyst', matches: /data|research|analyst|replay|state|investigat|explor/ },
   { key: 'docs-coordinator', matches: /docs?|product|spec|writer|coordinat/ },
 ]
+
+// The built-in roles the roster picker staffs. Without this a `team-debugger`
+// falls through the occupational patterns and lands on a random avatar.
+const ROLE_AVATARS: Record<string, Exclude<MemberAvatarKey, 'team-lead'>> = {
+  'team-implementer': 'server-engineer',
+  'team-debugger': 'qa-engineer',
+  'team-reviewer': 'security-reviewer',
+}
 
 function stableHash(value: string): number {
   let hash = 0
@@ -107,7 +115,9 @@ function stableHash(value: string): number {
  */
 export function getMemberAvatarKey(member: TeamMember, isLead = false): MemberAvatarKey {
   if (isLead) return 'team-lead'
-  const identity = [member.name, member.role, member.agentId, member.currentTask]
+  const byRole = member.agentType ? ROLE_AVATARS[member.agentType] : undefined
+  if (byRole) return byRole
+  const identity = [member.name, member.role, member.agentType, member.agentId, member.currentTask]
     .filter(Boolean)
     .join(' ')
     .toLowerCase()

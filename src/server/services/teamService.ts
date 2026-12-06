@@ -43,6 +43,7 @@ import { cleanupTeamDirectories, sanitizeName } from '../../utils/swarm/teamHelp
 import { parseMemberCommand, unsupportedMemberCommandReason } from '../../utils/swarm/memberCommand.js'
 import { readTeamPlan } from '../../utils/swarm/teamPlanStore.js'
 import { formatTeamChatMessage, parseTeamChatMessage } from '../../utils/swarm/teamChat.js'
+import { teamMemberAliases } from '../../shared/teamRoleLabels.js'
 import type { TaskInfo } from './taskService.js'
 import { powerActivityClock } from './powerActivityClock.js'
 import {
@@ -2019,12 +2020,20 @@ export class TeamService {
           // Case-insensitive, and a CJK character may follow the name with no
           // space ("@Writer你好"): only an ASCII identifier character without a
           // separator means the user typed a different, unknown name.
-          target = [...config.members].sort((left, right) => right.name.length - left.name.length).find(member => (
-            rest.slice(0, member.name.length).toLowerCase() === member.name.toLowerCase()
-            && !/[A-Za-z0-9_-]/.test(rest.charAt(member.name.length))
-          ))
+          // A member answers to its own name and to the Chinese label of its
+          // role, so "@排错员" reaches the member named `team-debugger`.
+          const matched = [...config.members]
+            .flatMap(member => teamMemberAliases(member.name, member.agentType).map(alias => ({ member, alias })))
+            .sort((left, right) => right.alias.length - left.alias.length)
+            .find(({ member, alias }) => (
+              rest.slice(0, alias.length).toLowerCase() === alias.toLowerCase()
+              && !/[A-Za-z0-9_-]/.test(rest.charAt(alias.length))
+            ))
+          target = matched?.member
           if (!target) throw ApiError.badRequest('Unknown @member; choose a member from this group')
-          body = rest.slice(target.name.length).replace(/^[\s，。！？,:!?；、：]+/, '')
+          // Cut off what was actually typed — the alias may be shorter or longer
+          // than the member's own name.
+          body = rest.slice(matched!.alias.length).replace(/^[\s，。！？,:!?；、：]+/, '')
           if (body.startsWith('@')) throw ApiError.badRequest('Address one group member at a time')
         }
         if (!target) throw ApiError.notFound('The group host is not available')

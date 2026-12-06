@@ -4475,6 +4475,25 @@ describe('TeamService', () => {
     expect(JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'Worker-Agent.json'), 'utf8'))).toHaveLength(1)
   })
 
+  it('group chat accepts a Chinese role label as an alias for the member name', async () => {
+    const config = makeTeamConfig({ name: 'group-chat' })
+    await writeTeamConfig('group-chat', {
+      ...config,
+      members: [
+        { ...config.members[0]! },
+        { ...config.members[1]!, name: 'team-debugger', agentType: 'team-debugger' },
+      ],
+    })
+    const options = { incarnationId: teamIncarnationId(config) }
+    await service.sendGroupMessage('group-chat', '@排错员 看一下这个', options)
+    const inbox = JSON.parse(await fs.readFile(path.join(tmpDir, 'teams', 'group-chat', 'inboxes', 'team-debugger.json'), 'utf8'))
+    expect(inbox).toHaveLength(1)
+    expect(inbox[0].text).toContain('看一下这个')
+    // An ASCII identifier character right after the label means the user typed
+    // a different, unknown name.
+    await expect(service.sendGroupMessage('group-chat', '@排错员2 另一个', options)).rejects.toMatchObject({ statusCode: 400 })
+  })
+
   it('group chat rejects a stale incarnation and an unapproved roster without creating inboxes', async () => {
     const config = makeTeamConfig({ name: 'group-chat', leadSessionId: 'session-lead-001' })
     await writeTeamConfig('group-chat', config)

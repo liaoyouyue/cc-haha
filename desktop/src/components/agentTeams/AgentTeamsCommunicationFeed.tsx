@@ -7,6 +7,7 @@ import { useTeamStore } from '@/stores/teamStore'
 import { MarkdownRenderer } from '../markdown/MarkdownRenderer'
 import { useTranslation, type TranslationKey } from '../../i18n'
 import type { TeamMember, TeamWorkbenchMessage, TeamWorkbenchSnapshot } from '../../types/team'
+import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
 import { AgentTeamsRevealMore } from './AgentTeamsRevealMore'
 import { MEMBER_AVATARS, memberAccentColor } from './agentTeamsAvatars'
 import { useProgressiveReveal } from './useProgressiveReveal'
@@ -342,7 +343,7 @@ export function AgentTeamsCommunicationFeed({
           <ul className="flex flex-col gap-1">
             {pinnedRows.map(({ message }) => (
               <li key={message.id} className="flex min-w-0 items-center gap-2 text-xs">
-                <span className="shrink-0 font-semibold text-[var(--color-text-secondary)]">{localizeMemberName(message.from, t)}</span>
+                <span className="shrink-0 font-semibold text-[var(--color-text-secondary)]">{localizedParticipantName(message.from, snapshot)}</span>
                 <span className="min-w-0 flex-1 truncate text-[var(--color-text-tertiary)]">
                   {message.text.replace(/\s+/g, ' ').trim().slice(0, 80)}
                 </span>
@@ -398,12 +399,21 @@ function memberDisplayName(member: TeamMember): string {
   return member.name ?? member.agentId.split('@')[0] ?? member.agentId
 }
 
-/** Show a Chinese label for known role ids; user-chosen names pass through. */
-function localizeMemberName(name: string, t: TranslationFn): string {
-  const key = `agentTeams.preset.role.${name.toLowerCase()}` as Parameters<TranslationFn>[0]
-  const translated = t(key)
-  // The i18n helper echoes the key when it has no entry; that means unknown name.
-  return translated === key ? name : translated
+/**
+ * The Chinese label of a member: the label of its role when it has one, so
+ * `team-debugger` reads as 排错员. Names the user chose pass through.
+ */
+function localizeMemberName(member: TeamMember): string {
+  return teamRoleLabel(member.agentType) || memberDisplayName(member)
+}
+
+/**
+ * The Chinese label for whoever a message came from or went to. Resolves the
+ * identity against the roster first, so `team-debugger` reads as 排错员.
+ */
+function localizedParticipantName(value: string, snapshot: TeamWorkbenchSnapshot): string {
+  const { member } = resolveTeamMemberIdentity(snapshot.team, value)
+  return localizeMemberName(member)
 }
 
 /**
@@ -434,8 +444,13 @@ function CommunicationComposer({
     if (mentionQuery === null) return []
     const query = mentionQuery.toLowerCase()
     const people = members.filter((member) => {
-      const name = memberDisplayName(member).toLowerCase()
-      return !query || name.includes(query) || member.agentId.toLowerCase().includes(query)
+      // Search by the Chinese label too: the picker shows 排错员, so typing
+      // 排错 must find it.
+      const haystack = [memberDisplayName(member), localizeMemberName(member), member.agentId]
+        .filter(Boolean)
+        .join(' ')
+        .toLowerCase()
+      return !query || haystack.includes(query)
     })
     const broadcast = !query || 'all'.includes(query) ? [ALL_MENTION] : []
     return [...broadcast, ...people]
@@ -443,7 +458,9 @@ function CommunicationComposer({
   const active = matches[Math.min(activeIndex, Math.max(0, matches.length - 1))]
 
   const pick = (member: TeamMember | typeof ALL_MENTION) => {
-    setText((current) => current.replace(/@([^\s@]*)$/, `@${isAllMention(member) ? 'all' : memberDisplayName(member)} `))
+    // The Chinese label goes into the box; the server accepts it as an alias
+    // for the member's own name, so @排错员 reaches team-debugger.
+    setText((current) => current.replace(/@([^\s@]*)$/, `@${isAllMention(member) ? 'all' : localizeMemberName(member)} `))
     setActiveIndex(0)
     inputRef.current?.focus()
   }
@@ -520,7 +537,7 @@ function CommunicationComposer({
                 ].join(' ')}
               >
                 <span className="min-w-0 truncate font-mono text-xs">
-                  {isAllMention(member) ? 'all' : localizeMemberName(memberDisplayName(member), t)}
+                  {isAllMention(member) ? 'all' : localizeMemberName(member)}
                 </span>
                 <span className="min-w-0 truncate text-[11px] text-[var(--color-text-tertiary)]">
                   {member === ALL_MENTION ? '' : member.role}
@@ -703,7 +720,7 @@ const FeedRow = memo(function FeedRow({
               className="min-w-0 truncate text-[11px] font-semibold"
               style={{ color: senderParticipant.accent }}
             >
-              {localizeMemberName(message.from, t)}
+              {localizedParticipantName(message.from, snapshot)}
             </span>
             <time
               dateTime={message.timestamp}
@@ -799,7 +816,7 @@ const FeedRow = memo(function FeedRow({
                 >
                   <Megaphone size={10} strokeWidth={1.75} aria-hidden="true" />
                   <span className="min-w-0 truncate font-mono text-[10px]">
-                    {localizeMemberName(recipient, t)}
+                    {localizedParticipantName(recipient, snapshot)}
                   </span>
                 </span>
               )}
@@ -889,7 +906,7 @@ function ParticipantFigure({
             data-testid={nameTestId}
             className="min-w-0 truncate font-mono text-[11px] font-medium text-[var(--color-text-secondary)]"
           >
-            {localizeMemberName(name, t)}
+            {participant.member ? localizeMemberName(participant.member) : name}
           </span>
           {onOpen ? (
             <button
