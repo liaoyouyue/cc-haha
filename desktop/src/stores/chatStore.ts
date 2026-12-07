@@ -265,6 +265,7 @@ export type PerSessionState = {
   /** Boundary used to discard one failed, side-effect-free stream attempt. */
   streamAttemptStartIndex?: number
   streamAttemptStartResponseChars?: number
+  streamAttemptStartTextChars?: number
   elapsedSeconds: number
   statusVerb: string
   apiRetry?: ApiRetryState | null
@@ -344,6 +345,7 @@ const DEFAULT_SESSION_STATE: PerSessionState = {
   compactCount: 0,
   runtimeConfigReadyCount: 0,
   streamingResponseChars: 0,
+  streamingTextChars: 0,
   elapsedSeconds: 0,
   statusVerb: '',
   apiRetry: null,
@@ -3884,6 +3886,7 @@ export const useChatStore = create<ChatStore>((setState, get) => {
             replaceHistoryOnCompletion: false,
             streamingText: '',
             streamingResponseChars: 0,
+            streamingTextChars: 0,
             statusVerb: isDirectAgentSession ? '' : randomSpinnerVerb(),
             apiRetry: null,
             streamingFallback: null,
@@ -5434,8 +5437,11 @@ export const useChatStore = create<ChatStore>((setState, get) => {
               activeToolName: null,
               streamingResponseChars:
                 current.streamAttemptStartResponseChars ?? current.streamingResponseChars,
+              streamingTextChars:
+                current.streamAttemptStartTextChars ?? current.streamingTextChars ?? 0,
               streamAttemptStartIndex: undefined,
               streamAttemptStartResponseChars: undefined,
+              streamAttemptStartTextChars: undefined,
               apiRetry: null,
               streamingFallback: null,
               statusVerb: '',
@@ -5611,6 +5617,7 @@ export const useChatStore = create<ChatStore>((setState, get) => {
             ...(msg.attemptStart ? {
               streamAttemptStartIndex: session.messages.length,
               streamAttemptStartResponseChars: session.streamingResponseChars,
+              streamAttemptStartTextChars: session.streamingTextChars,
             } : {}),
             ...(nextMessages !== session.messages ? { messages: nextMessages } : {}),
             ...(shouldFlush ? {
@@ -5805,8 +5812,11 @@ export const useChatStore = create<ChatStore>((setState, get) => {
               activeThinkingId: null,
               streamingResponseChars:
                 session.streamAttemptStartResponseChars ?? session.streamingResponseChars,
+              streamingTextChars:
+                session.streamAttemptStartTextChars ?? session.streamingTextChars ?? 0,
               streamAttemptStartIndex: undefined,
               streamAttemptStartResponseChars: undefined,
+              streamAttemptStartTextChars: undefined,
               streamingFallback: null,
               apiRetry: null,
               chatState: 'thinking',
@@ -5845,6 +5855,8 @@ export const useChatStore = create<ChatStore>((setState, get) => {
           if (!get().sessions[sessionId]) break
           receivedLiveDelta = true
           appendPendingDelta(sessionId, msg.text)
+          // Body text only: tool input and thinking are not model output speed.
+          update((s) => ({ streamingTextChars: (s.streamingTextChars ?? 0) + msg.text!.length }))
           if (!flushTimerBySession.has(sessionId)) {
             const timer = setTimeout(() => {
               const text = pendingDeltaBySession.get(sessionId) ?? ''
@@ -6406,6 +6418,9 @@ export const useChatStore = create<ChatStore>((setState, get) => {
             messages: finalMessages,
             scheduledTaskTurn: false,
             tokenUsage: msg.usage,
+            // The server's real timings, kept so the metrics panel can show a
+            // measured generation rate instead of an estimate.
+            ...(msg.timing ? { turnTiming: msg.timing } : {}),
             chatState: 'idle',
             awaitingStopIdle: false,
             activeThinkingId: null,
@@ -6417,6 +6432,8 @@ export const useChatStore = create<ChatStore>((setState, get) => {
             elapsedTimer: null,
             apiRetry: null,
             streamingFallback: null,
+            // The turn is over: the live-rate counter restarts with the next one.
+            streamingTextChars: 0,
             replaceHistoryOnCompletion: false,
             backgroundContinueNoticeId: undefined,
             historyMutationEpoch: (current.historyMutationEpoch ?? 0) + 1,
@@ -6636,6 +6653,8 @@ export const useChatStore = create<ChatStore>((setState, get) => {
             restoreIdleAfterPermissions: false,
             apiRetry: null,
             streamingFallback: null,
+            // The turn ended in an error; the next one starts a fresh count.
+            streamingTextChars: 0,
             historyMutationEpoch: (s.historyMutationEpoch ?? 0) + 1,
           }
         })
@@ -6830,6 +6849,7 @@ export const useChatStore = create<ChatStore>((setState, get) => {
             streamingFallback: null,
             tokenUsage: { input_tokens: 0, output_tokens: 0 },
             streamingResponseChars: 0,
+            streamingTextChars: 0,
             slashCommands: [],
             activeGoal: null,
             backgroundAgentTasks: {},
