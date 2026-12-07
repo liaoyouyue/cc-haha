@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react'
 import { getAuthToken, getBaseUrl } from '@/api/client'
+import { settingsApi } from '@/api/settings'
 import { initializeDesktopServerUrl } from '@/lib/desktopRuntime'
 import { ToastContainer } from '@/components/layout/Toast'
 import { Spinner } from '@/components/ui/Spinner'
@@ -8,6 +9,7 @@ import { useCustomThemeStore } from '@/stores/customThemeStore'
 import { useProviderStore } from '@/stores/providerStore'
 import { useSettingsStore } from '@/stores/settingsStore'
 import { ThemeDiyStudio } from './ThemeDiyStudio'
+import { ThemeVisualBackdrop } from './ThemeVisualBackdrop'
 
 export function ThemeDiyApp() {
   const t = useTranslation()
@@ -19,14 +21,27 @@ export function ThemeDiyApp() {
     async function boot() {
       try {
         await initializeDesktopServerUrl()
+        if (cancelled) return
+        // Show the DIY Studio immediately so built-in Claude skins and preview controls
+        // are interactive right away instead of blocking on slow ACP/H5 probes.
+        setReady(true)
+
+        // Hydrate only fast local metadata before creating the ephemeral DIY session;
+        // run heavy background discovery (Antigravity ACP spawn, H5/tunnel probes) asynchronously.
         await Promise.all([
-          useSettingsStore.getState().fetchAll().catch(() => undefined),
+          settingsApi.getPermissionMode()
+            .then(({ mode }) => {
+              useSettingsStore.setState({ permissionMode: mode })
+            })
+            .catch(() => undefined),
           useProviderStore.getState().fetchProviders().catch(() => undefined),
           useCustomThemeStore.getState().loadThemes().catch(() => undefined),
         ])
         if (cancelled) return
-        setReady(true)
-        await useCustomThemeStore.getState().openStudio()
+
+        void useSettingsStore.getState().fetchAll().catch(() => undefined)
+        void useProviderStore.getState().discoverAntigravity().catch(() => undefined)
+        await useCustomThemeStore.getState().openStudio({ preferWindow: false })
       } catch (err) {
         if (!cancelled) {
           setError(err instanceof Error ? err.message : String(err))
@@ -71,8 +86,11 @@ export function ThemeDiyApp() {
   }
 
   return (
-    <div className="h-screen w-screen overflow-hidden bg-[var(--color-surface)]">
-      <ThemeDiyStudio standalone visible />
+    <div className="relative h-screen w-screen overflow-hidden bg-[var(--color-surface)]">
+      <ThemeVisualBackdrop surface="canvas" />
+      <div className="relative z-[1] h-full w-full">
+        <ThemeDiyStudio standalone visible />
+      </div>
       <ToastContainer />
     </div>
   )

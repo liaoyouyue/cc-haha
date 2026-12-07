@@ -106,8 +106,6 @@ type Props = {
    * several runtimes and must not copy its provider and model onto them.
    */
   onEffortChange?: (level: SelectableEffortLevel) => void
-  /** Include Antigravity ACP models alongside other providers when unlocked (e.g. Theme DIY Studio). */
-  includeAntigravity?: boolean
   /**
    * Choices listed above the providers that are not provider-backed, e.g. an
    * Agent following its session. Their selections keep the given providerId.
@@ -115,6 +113,10 @@ type Props = {
   leadingChoices?: ModelProviderChoice[]
   /** List only saved API providers, leaving out account sign-ins. */
   savedProvidersOnly?: boolean
+  /** Include Antigravity ACP models alongside other providers when unlocked (e.g. Theme DIY Studio). */
+  includeAntigravity?: boolean
+  /** Allow switching freely between Antigravity ACP and standard CC-Haha providers. */
+  allowCrossEngineSwitch?: boolean
   disabled?: boolean
   compact?: boolean
   fluid?: boolean
@@ -447,6 +449,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   leadingChoices,
   savedProvidersOnly = false,
   includeAntigravity = false,
+  allowCrossEngineSwitch = false,
   disabled = false,
   compact = false,
   fluid = false,
@@ -469,6 +472,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     deepSeekAccountModels,
     officialCatalogs,
     antigravity,
+    antigravityEnabled,
     antigravityDiscovering,
     hasLoadedProviders,
     isLoading: providersLoading,
@@ -726,7 +730,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   ].filter(Boolean).join(' · '), [t])
 
   const isAntigravityLocked = lockedProviderId === ANTIGRAVITY_ACP_PROVIDER_ID ||
-    (!includeAntigravity && runtimeKey !== undefined && runtimeKey !== DRAFT_RUNTIME_SELECTION_KEY && runtimeSelection?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID)
+    (!includeAntigravity && !allowCrossEngineSwitch && runtimeKey !== undefined && runtimeKey !== DRAFT_RUNTIME_SELECTION_KEY && runtimeSelection?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID)
   // Side chats lock both provider and effort. Antigravity locks only the engine
   // so users can freely change Antigravity models and Thinking Level mid-session.
   const effortLocked = lockedProviderId !== undefined && !isAntigravityLocked
@@ -741,34 +745,48 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     [antigravity, antigravityDiscovering, t],
   )
 
+  const shouldIncludeAntigravity = Boolean(
+    includeAntigravity &&
+    runtimeChoices === undefined &&
+    !savedProvidersOnly &&
+    antigravity &&
+    antigravity.status !== 'not_installed' &&
+    antigravityEnabled,
+  )
+
   const providerChoices = useMemo(
     () => {
       if (isAntigravityLocked && runtimeChoices === undefined) {
         return [...(leadingChoices ?? []), antigravityChoice]
       }
-      return [...(leadingChoices ?? []), ...(includeAntigravity && runtimeChoices === undefined && !savedProvidersOnly ? [antigravityChoice] : []), ...(runtimeChoices ?? buildProviderChoices(
-        savedProvidersOnly
-          ? providers.filter((provider) => (provider.runtimeKind ?? 'anthropic_compatible') === 'anthropic_compatible')
-          : providers,
-        activeId,
-        availableModels,
-        officialCatalogs,
-        t('settings.providers.officialName'),
-        t('settings.providers.openaiOfficialName'),
-        t('settings.providers.grokOfficialName'),
-        t('settings.providers.deepseekAccountName'),
-        deepSeekAccountModels,
-        roleLabels,
-        claudeOAuthStatus?.loggedIn === true && !savedProvidersOnly,
-        openAIOAuthStatus?.loggedIn === true && !savedProvidersOnly,
-        grokOAuthStatus?.loggedIn === true && !savedProvidersOnly,
-        deepSeekOAuthStatus?.loggedIn === true && !savedProvidersOnly,
-        magpieCatalog,
-        describeMagpieModel,
-      ))]
+      return [
+        ...(leadingChoices ?? []),
+        ...(shouldIncludeAntigravity ? [antigravityChoice] : []),
+        ...(runtimeChoices ?? buildProviderChoices(
+          savedProvidersOnly
+            ? providers.filter((provider) => (provider.runtimeKind ?? 'anthropic_compatible') === 'anthropic_compatible')
+            : providers,
+          activeId,
+          availableModels,
+          officialCatalogs,
+          t('settings.providers.officialName'),
+          t('settings.providers.openaiOfficialName'),
+          t('settings.providers.grokOfficialName'),
+          t('settings.providers.deepseekAccountName'),
+          deepSeekAccountModels,
+          roleLabels,
+          claudeOAuthStatus?.loggedIn === true && !savedProvidersOnly,
+          openAIOAuthStatus?.loggedIn === true && !savedProvidersOnly,
+          grokOAuthStatus?.loggedIn === true && !savedProvidersOnly,
+          deepSeekOAuthStatus?.loggedIn === true && !savedProvidersOnly,
+          magpieCatalog,
+          describeMagpieModel,
+        )),
+      ]
     },
     [
       isAntigravityLocked,
+      shouldIncludeAntigravity,
       antigravityChoice,
       magpieCatalog,
       describeMagpieModel,
@@ -786,8 +804,6 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       grokOAuthStatus,
       openAIOAuthStatus,
       deepSeekOAuthStatus,
-      includeAntigravity,
-      savedProvidersOnly,
     ],
   )
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase()
@@ -927,6 +943,14 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     }
     : null
 
+  const selectedRuntimeProvider = activeRuntimeSelection?.providerId
+    ? providers.find((provider) => provider.id === activeRuntimeSelection.providerId) ?? null
+    : null
+  // A provider that disabled experimental betas still gets an effort control
+  // when the model is not an OpenAI reasoning model: the local fork lets a
+  // custom Anthropic endpoint pick its own effort level.
+  const runtimeEffortSuppressedByProvider = false
+
   const antigravityOrchestratorModels = useMemo(() => {
     const sourceModels = selectedProviderChoice?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID
       ? selectedProviderChoice.models
@@ -974,7 +998,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   // provider's concrete supported list (resolved to a wire level at request
   // time by resolveAppliedEffort in the server process).
   const isRequestedAuto = requestedRuntimeEffort === 'auto'
-  const selectedRuntimeEffort = selectedRuntimeModel
+  const selectedRuntimeEffort = selectedRuntimeModel && !runtimeEffortSuppressedByProvider
     ? supportedRuntimeEfforts?.length === 0 && !isRequestedAuto
       ? undefined
       : isRequestedAuto || supportedRuntimeEfforts === undefined || supportedRuntimeEfforts.includes(requestedRuntimeEffort)
@@ -986,14 +1010,11 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   const runtimeEffortUnset = runtimeKey === undefined &&
     controlledRuntimeSelection !== undefined &&
     controlledRuntimeSelection.effortLevel === undefined
-  const selectedRuntimeProvider = activeRuntimeSelection?.providerId
-    ? providers.find((provider) => provider.id === activeRuntimeSelection.providerId) ?? null
-    : null
   const runtimeEffortLabel = selectedRuntimeEffort
     ? runtimeEffortUnset ? t('model.effortUnset') : effortLabels[selectedRuntimeEffort]
     : undefined
   const runtimeEffortOptions = supportedRuntimeEfforts === undefined
-    ? EFFORT_OPTIONS
+    ? EFFORT_OPTIONS.filter((option) => option.value !== 'xhigh')
     : EFFORT_OPTIONS.filter((option) => option.value === 'auto' || supportedRuntimeEfforts.includes(option.value))
   const showEffortPill = canEditRuntimeEffort && !!selectedRuntimeEffort && runtimeEffortOptions.length > 0
   const showOrchestratorPresetPill = Boolean(
@@ -1058,7 +1079,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     }
     openerRef.current = document.activeElement instanceof HTMLElement ? document.activeElement : null
     setEffortOpen(false)
-    if (isAntigravityLocked) {
+    if (isAntigravityLocked || shouldIncludeAntigravity) {
       const currentAntigravity = useProviderStore.getState().antigravity
       const needsDiscovery =
         !currentAntigravity ||
@@ -1068,8 +1089,10 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       if (needsDiscovery) {
         void discoverAntigravity().catch(() => {})
       }
-      setOpen(true)
-      return
+      if (isAntigravityLocked) {
+        setOpen(true)
+        return
+      }
     }
     // Re-sync external provider changes (e.g. Magpie Connect/Disconnect) and
     // refresh Magpie's catalog (the server caches it briefly).
@@ -1141,6 +1164,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     fetchGrokOAuthStatus,
     fetchOpenAIOAuthStatus,
     isAntigravityLocked,
+    shouldIncludeAntigravity,
     isRuntimeScoped,
     navigateToProviderSettings,
     providerChoices.length,
@@ -1272,10 +1296,11 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     />
   )
 
-  const antigravityLoadingModels = isAntigravityLocked &&
+  const showAntigravityStatus = isAntigravityLocked || shouldIncludeAntigravity
+  const antigravityLoadingModels = showAntigravityStatus &&
     antigravityChoice.models.length === 0 &&
     (antigravityDiscovering || antigravity?.status === 'unchecked')
-  const antigravityNotice = isAntigravityLocked && !antigravityLoadingModels && antigravity && antigravity.status !== 'ready' && antigravity.status !== 'unchecked'
+  const antigravityNotice = showAntigravityStatus && !antigravityLoadingModels && antigravity && antigravity.status !== 'ready' && antigravity.status !== 'unchecked'
     ? t(`settings.providers.antigravity.status.${antigravity.status}`, { command: ANTIGRAVITY_ACP_LOGIN_COMMAND })
     : null
   const hasVisibleModels = isRuntimeScoped
