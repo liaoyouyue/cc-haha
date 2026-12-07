@@ -505,7 +505,7 @@ export function AgentTeamsWorkbench({ sessionId }: { sessionId: string }) {
       <div className="relative flex min-h-0 flex-1">
         <div
           data-testid="agent-teams-office-viewport"
-          className="min-h-0 min-w-0 flex-1 overflow-auto bg-[var(--color-surface)]"
+          className="min-h-0 min-w-0 flex-1 overflow-auto bg-[var(--color-surface)] [scrollbar-gutter:stable]"
         >
           <AgentTeamsCanvas
             snapshots={snapshots}

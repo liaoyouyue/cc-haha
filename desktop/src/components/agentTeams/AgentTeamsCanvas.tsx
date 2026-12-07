@@ -819,7 +819,18 @@ export function AgentTeamsCanvas({
     ?? uniqueMembers[0]
   const leadModel = leadMember?.model
   const workers = uniqueMembers.filter(member => member !== leadMember)
-  const naturalWidth = Math.max(CANVAS_MIN_WIDTH, 460 + Math.max(0, workers.length - 1) * MEMBER_PITCH)
+  // Members join and leave while the team runs, and the canvas width follows
+  // the worker count. Sizing on the live count made the whole board jump
+  // sideways every time a member came or went, so the width follows the
+  // widest member set seen so far and only ever grows.
+  const widestWorkerCount = useMemo(
+    () => Math.max(
+      workers.length,
+      ...snapshots.map(frame => Math.max(0, frame.team.members.length - 1)),
+    ),
+    [snapshots, workers.length],
+  )
+  const naturalWidth = Math.max(CANVAS_MIN_WIDTH, 460 + Math.max(0, widestWorkerCount - 1) * MEMBER_PITCH)
   const layout = useMemo(
     () => layoutWorkbenchTasks(snapshot.tasks, naturalWidth),
     [naturalWidth, snapshot.tasks],
@@ -831,7 +842,7 @@ export function AgentTeamsCanvas({
   const membersByPosition = useMemo(() => {
     const result: MemberPosition[] = []
     const leadCenter = layout.width / 2
-    const workerStart = leadCenter - Math.max(0, workers.length - 1) * MEMBER_PITCH / 2
+    const workerStart = leadCenter - Math.max(0, widestWorkerCount - 1) * MEMBER_PITCH / 2
     const addMember = (member: TeamMember, isLead: boolean, centerX: number, index: number) => {
       const ownedTasks = snapshot.tasks.filter(task => taskBelongsToMember(task, member, snapshot))
       const completed = ownedTasks.filter(task => task.status === 'completed').length
@@ -866,6 +877,7 @@ export function AgentTeamsCanvas({
     timelineIndex,
     uniqueMembers,
     workers,
+    widestWorkerCount,
   ])
   const leadPosition = membersByPosition.find(position => position.isLead)
   const workerPositions = membersByPosition.filter(position => !position.isLead)
