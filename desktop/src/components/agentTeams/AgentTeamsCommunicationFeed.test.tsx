@@ -512,16 +512,15 @@ describe('AgentTeamsCommunicationFeed', () => {
 
     it('keeps the rest of the page searchable and steps from it into the messages', async () => {
       render(<>
-        <AgentTeamsCommunicationFeed snapshot={snapshot(withOldest(REVEAL_PAGE_SIZE + 10, 'Agents aligned on the plan'))} fill />
+        <AgentTeamsCommunicationFeed snapshot={snapshot(withOldest(REVEAL_PAGE_SIZE + 10, 'Communication plan approved'))} fill />
         <FindInPageModal open onClose={() => {}} />
       </>)
 
-      fireEvent.change(screen.getByPlaceholderText('Find'), { target: { value: 'agents' } })
+      fireEvent.change(screen.getByPlaceholderText('Find'), { target: { value: 'communication' } })
 
-      // The chat head's member summary (the full-mode head shows the group
-      // name, not a "Communication" heading), then the unmounted oldest message.
+      // The panel title, then the unmounted oldest message.
       await waitFor(() => expect(findCount()).toBe('1 / 2'))
-      expect(activeRange()?.startContainer.parentElement?.tagName).toBe('P')
+      expect(activeRange()?.startContainer.parentElement?.tagName).toBe('H3')
       expect(screen.queryByTestId('agent-teams-message-m-0')).toBeNull()
 
       fireEvent.click(screen.getByRole('button', { name: 'Next match' }))
