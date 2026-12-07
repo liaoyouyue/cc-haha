@@ -54,8 +54,7 @@ import { getWorktreeDisplayName, WorktreeDetails } from '../components/chat/Work
 import { WorkspaceSurface } from '../components/workbench/WorkspaceSurface'
 import { AgentTeamsStrip } from '../components/agentTeams/AgentTeamsSummary'
 import { AgentTeamsCommunicationFeed } from '../components/agentTeams/AgentTeamsCommunicationFeed'
-import { AgentTeamsMemberSidebar } from '../components/agentTeams/AgentTeamsMemberSidebar'
-import { endedBeforeAnyMemberJoined, getWorkbenchPhase, memberLabel, snapshotWithHistoricalMembers } from '../components/agentTeams/agentTeamsModel'
+import { endedBeforeAnyMemberJoined, getWorkbenchPhase, snapshotWithHistoricalMembers } from '../components/agentTeams/agentTeamsModel'
 import { isAntigravitySwarmPaused } from '../lib/teamRunning'
 import {
   SessionActivityPanel,
@@ -1095,34 +1094,13 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
                   the normal chat — instead of a small box inside a box. */}
               {teamChatFull && agentTeamsSnapshot && !endedBeforeAnyMemberJoined(agentTeamsSnapshot) && !showRightPanel ? (
                 <div className="flex min-h-0 flex-1 flex-col" data-testid="session-team-chat-full">
-                  <div className="flex shrink-0 items-center justify-between px-6 pt-2">
-                    <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold text-[var(--color-text-secondary)]">
-                      <UsersRound size={12} strokeWidth={1.75} aria-hidden="true" />
-                      {agentTeamsSnapshot.team.description || agentTeamsSnapshot.team.name}
-                    </span>
-                    <button
-                      type="button"
-                      data-testid="main-page-team-chat-close"
-                      onClick={() => setTeamChatFull(false)}
-                      className="inline-flex items-center gap-1 rounded-[var(--radius-xs)] px-2 py-1 text-[11px] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)]"
-                    >
-                      {t('agentTeams.communication.backToChat')}
-                    </button>
-                  </div>
-                  <div className="flex min-h-0 flex-1">
-                    <AgentTeamsCommunicationFeed snapshot={agentTeamsSnapshot} fill />
-                    {!isMobileLayout ? (
-                      <AgentTeamsMemberSidebar
-                        snapshot={agentTeamsSnapshot}
-                        onMemberSelect={(member) => {
-                          // 复用 ChatInput 的插入队列：@名字 追加进主输入框。
-                          useChatStore.getState().queueComposerInsertion(activeTabId!, {
-                            text: `@${memberLabel(member)} `,
-                          })
-                        }}
-                      />
-                    ) : null}
-                  </div>
+                  {/* The feed owns the whole surface: its own header carries the
+                      group name, member summary, stacked avatars and 回到对话. */}
+                  <AgentTeamsCommunicationFeed
+                    snapshot={agentTeamsSnapshot}
+                    fill
+                    onBackToChat={() => setTeamChatFull(false)}
+                  />
                 </div>
               ) : null}
               {trajectoryOpened && activeTabId && !isMobileLayout ? (

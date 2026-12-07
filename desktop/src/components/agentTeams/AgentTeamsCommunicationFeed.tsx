@@ -1,7 +1,7 @@
 import { memo, useCallback, useMemo, useRef, useState, type KeyboardEvent } from 'react'
 import { ArrowRight, ArrowUp, Megaphone, MessageSquare, Pin, PinOff, Settings2, SquareArrowOutUpRight } from 'lucide-react'
 import type { LucideIcon } from 'lucide-react'
-import { IconButton } from '@/components/ui/IconButton'
+import { Button } from '@/components/ui/Button'
 import { teamsApi } from '@/api/teams'
 import { ApiError } from '@/api/client'
 import { useTeamStore } from '@/stores/teamStore'
@@ -227,12 +227,15 @@ export function AgentTeamsCommunicationFeed({
   snapshot,
   fill = false,
   onFocusTask,
+  onBackToChat,
 }: {
   snapshot: TeamWorkbenchSnapshot
   /** Full-height layouts let the feed own its column instead of a fixed strip. */
   fill?: boolean
   /** Lights up the task a row is about on the map, reusing its focus channel. */
   onFocusTask?: (taskId: string | null) => void
+  /** Full-mode only: returns the pane to the normal assistant chat (回到对话). */
+  onBackToChat?: () => void
 }) {
   const t = useTranslation()
   const [filter, setFilter] = useState<FeedFilter>('all')
@@ -324,13 +327,15 @@ export function AgentTeamsCommunicationFeed({
           : 'h-[240px] shrink-0 border-t',
       ].join(' ')}
     >
-      <div className="shrink-0 border-b border-[var(--color-border)] px-3.5 py-3">
+      <div className={fill ? 'shrink-0 border-b border-[var(--color-border)] px-6 pb-1.5 pt-3' : 'shrink-0 border-b border-[var(--color-border)] px-3.5 py-3'}>
         {/* Pachat-style chat head: group name + member summary + stacked avatars. */}
         <div className="flex min-w-0 items-center gap-3">
           <div className="min-w-0 flex-1">
             <div className="flex min-w-0 items-baseline gap-2">
-              <h3 className="text-[15px] font-semibold tracking-[-0.2px]">
-                {t('agentTeams.communication.title')}
+              <h3 className="truncate text-[15px] font-semibold tracking-[-0.2px]">
+                {fill
+                  ? (snapshot.team.description || snapshot.team.name)
+                  : t('agentTeams.communication.title')}
               </h3>
               <span
                 data-testid="agent-teams-message-count"
@@ -361,6 +366,16 @@ export function AgentTeamsCommunicationFeed({
               />
             ))}
           </div>
+          {onBackToChat ? (
+            <button
+              type="button"
+              data-testid="main-page-team-chat-close"
+              onClick={onBackToChat}
+              className="inline-flex shrink-0 items-center gap-1 rounded-[var(--radius-xs)] px-2 py-1 text-[11px] text-[var(--color-text-tertiary)] hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)]"
+            >
+              {t('agentTeams.communication.backToChat')}
+            </button>
+          ) : null}
         </div>
 
         <div
@@ -650,8 +665,9 @@ function CommunicationComposer({
         </ul>
       ) : null}
 
-      {/* Pachat-style composer: identity line above, tools row beside the input. */}
-      <p data-testid="agent-teams-composer-as" className="mb-1 ml-1 flex items-center gap-1.5 text-[12px] text-[var(--color-text-secondary)]">
+      {/* The main chat's composer language (composer-glass 2xl shell, tools row
+          inside, key-shaped send) — the group chat wears the app's own clothes. */}
+      <p data-testid="agent-teams-composer-as" className="mb-1.5 ml-2 flex items-center gap-1.5 text-[12px] text-[var(--color-text-secondary)]">
         <span
           className="inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-[9px] font-semibold text-[var(--color-on-primary)]"
           aria-hidden="true"
@@ -660,7 +676,7 @@ function CommunicationComposer({
         </span>
         {t('agentTeams.communication.composerAs', { name: t('agentTeams.communication.tagYou') })}
       </p>
-      <div className="flex items-center gap-1.5">
+      <div className="composer-glass relative flex flex-col rounded-[var(--radius-2xl)] p-2 transition-[border-color,box-shadow] duration-150 ease-out focus-within:border-[var(--color-outline)]">
         <input
           ref={inputRef}
           value={text}
@@ -673,53 +689,55 @@ function CommunicationComposer({
           onKeyDown={onKeyDown}
           placeholder={placeholder}
           aria-label={placeholder}
-          className="h-8 min-w-0 flex-1 rounded-[var(--radius-card-inner)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-[var(--color-text-tertiary)] hover:border-[var(--color-outline)] focus:border-[var(--color-border-focus)] focus:shadow-[var(--shadow-focus-ring)]"
+          className="min-h-8 min-w-0 flex-1 bg-transparent px-1.5 py-1.5 text-[13px] leading-relaxed text-[var(--color-text-primary)] outline-none placeholder:text-[var(--color-text-tertiary)]"
         />
-        <button
-          type="button"
-          data-testid="agent-teams-composer-mention"
-          aria-label={t('agentTeams.communication.mentionMembers')}
-          aria-expanded={mentionMenu}
-          onClick={() => {
-            setMentionMenuOpen((open) => !open)
-            inputRef.current?.focus()
-          }}
-          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[12px] font-semibold text-[var(--color-text-tertiary)] outline-none transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-info)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
-        >
-          @
-        </button>
-        <IconButton
-          icon={<ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" />}
-          label={t('agentTeams.communication.send')}
-          size="sm"
-          tone="brand"
-          filled
-          loading={sending}
-          disabled={!text.trim() || sending}
-          onClick={() => void send()}
-        />
-      </div>
-      <div className="mt-1 flex items-center gap-2">
-        <button
-          type="button"
-          data-testid="agent-teams-composer-clear"
-          onClick={() => {
-            onClearFeed?.()
-            setError(null)
-          }}
-          className="rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-tertiary)] outline-none transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
-        >
-          {t('agentTeams.communication.clearScreen')}
-        </button>
+        <div className="flex min-w-0 items-center justify-between gap-2 pt-1.5">
+          <div className="flex shrink-0 items-center gap-1">
+            <button
+              type="button"
+              data-testid="agent-teams-composer-mention"
+              aria-label={t('agentTeams.communication.mentionMembers')}
+              aria-expanded={mentionMenu}
+              onClick={() => {
+                setMentionMenuOpen((open) => !open)
+                inputRef.current?.focus()
+              }}
+              className="v6c-pressable inline-flex h-7 w-7 items-center justify-center rounded-[var(--radius-card-inner)] text-[13px] font-semibold text-[var(--color-text-tertiary)] transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-info)] focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+            >
+              @
+            </button>
+            <button
+              type="button"
+              data-testid="agent-teams-composer-clear"
+              onClick={() => {
+                onClearFeed?.()
+                setError(null)
+              }}
+              className="rounded-[var(--radius-card-inner)] px-1.5 py-1 text-[10px] text-[var(--color-text-tertiary)] outline-none transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+            >
+              {t('agentTeams.communication.clearScreen')}
+            </button>
+          </div>
+          <Button
+            variant="accent"
+            size="md"
+            shape="key"
+            loading={sending}
+            disabled={!text.trim() || sending}
+            onClick={() => void send()}
+            aria-label={t('agentTeams.communication.send')}
+            icon={<ArrowUp data-icon="send" size={16} strokeWidth={1.75} aria-hidden="true" />}
+          />
+        </div>
       </div>
 
       {error ? (
-        <p role="alert" className="mt-1 text-[11px] text-[var(--color-error)]">
+        <p role="alert" className="mt-1 px-1 text-[11px] text-[var(--color-error)]">
           {error}
         </p>
       ) : null}
       {undelivered.length > 0 ? (
-        <p data-testid="agent-teams-undelivered" className="mt-1 text-[11px] text-[var(--color-text-tertiary)]">
+        <p data-testid="agent-teams-undelivered" className="mt-1 px-1 text-[11px] text-[var(--color-text-tertiary)]">
           {t('agentTeams.communication.undelivered', { names: undelivered.join(', ') })}
         </p>
       ) : null}
@@ -867,7 +885,7 @@ const FeedRow = memo(function FeedRow({
       ) : null}
 
       {/* Pachat-style: avatar beside a column of name + identity tag + time, then the bubble. */}
-      <div className={['flex min-w-0 items-start gap-2.5', isOwnMessage ? 'flex-row-reverse' : ''].filter(Boolean).join(' ')}>
+      <div className={['flex min-w-0 max-w-[84%] items-start gap-2.5', isOwnMessage ? 'ml-auto flex-row-reverse' : ''].filter(Boolean).join(' ')}>
         <ParticipantFigure
           participant={senderParticipant}
           name={message.from}
@@ -940,11 +958,13 @@ const FeedRow = memo(function FeedRow({
             data-collapsed={collapsed ? 'true' : 'false'}
             className={[
               'relative mt-1.5 inline-block max-w-full px-3.5 py-2.5 text-[13px] leading-[1.6] text-[var(--color-text-primary)]',
-              // Pachat bubble corners: others 6/16/16/16, own 16/6/16/16; the
-              // user's own bubbles get the human tint instead of the agent gray.
+              // Pachat bubble corners: others 6/16/16/16, own 16/6/16/16. The
+              // reference shows near-white bubbles with a hairline border —
+              // the agent bubble keeps the app's plain surface, own ones the
+              // human green tint. No heavy fills or shadows.
               isOwnMessage
-                ? 'rounded-[16px_6px_16px_16px] bg-[var(--color-success-container)] text-[var(--color-on-success-container)]'
-                : 'rounded-[6px_16px_16px_16px] bg-[var(--color-surface-container-low)]',
+                ? 'rounded-[16px_6px_16px_16px] border border-[var(--color-success-border,var(--color-border))] bg-[var(--color-success-container)] text-[var(--color-text-primary)]'
+                : 'rounded-[6px_16px_16px_16px] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest,var(--color-surface))]',
             ].join(' ')}
           >
             <div className={collapsed ? 'max-h-[148px] overflow-hidden' : ''}>
