@@ -2211,6 +2211,62 @@ describe('ActiveSession task polling', () => {
     expect(useTeamStore.getState().workbenchesBySession[sessionId]?.snapshots).toHaveLength(1)
   })
 
+  it('auto-opens the full group chat when a team snapshot first appears', () => {
+    const sessionId = 'team-auto-full-chat-session'
+    const teamSnapshot: TeamWorkbenchSnapshot = {
+      version: 'v1',
+      generatedAt: '2026-08-08T00:00:00.000Z',
+      team: {
+        name: 'auto-team',
+        leadAgentId: 'team-lead@auto-team',
+        leadSessionId: sessionId,
+        members: [
+          { agentId: 'team-lead@auto-team', role: 'team-lead', status: 'running' },
+          { agentId: 'builder@auto-team', name: 'builder', role: 'builder', status: 'running' },
+        ],
+      },
+      tasks: [],
+      messages: [],
+    }
+    useTeamStore.setState({
+      teams: [],
+      activeTeam: teamSnapshot.team,
+      memberColors: new Map(),
+      error: null,
+      workbenchesBySession: {
+        [sessionId]: { teamName: 'auto-team', loading: false, error: null, snapshots: [teamSnapshot] },
+      },
+    })
+    useSessionStore.setState({
+      sessions: [{
+        id: sessionId,
+        title: 'Auto Chat Session',
+        createdAt: '2026-05-07T00:00:00.000Z',
+        modifiedAt: '2026-05-07T00:00:00.000Z',
+        messageCount: 1,
+        projectPath: '/workspace/project',
+        workDir: '/workspace/project',
+        workDirExists: true,
+      }],
+      activeSessionId: sessionId,
+      isLoading: false,
+      error: null,
+    })
+    useTabStore.setState({
+      tabs: [{ sessionId, title: 'Auto Chat Session', type: 'session', status: 'idle' }],
+      activeTabId: sessionId,
+    })
+    useChatStore.setState({ sessions: { [sessionId]: createDefaultSessionState() } })
+
+    render(<ActiveSession />)
+
+    // The team snapshot appearing is what opens the group chat full view.
+    expect(screen.getByTestId('session-team-chat-full')).toBeInTheDocument()
+    // 手动回到对话后仍可再打开：回到对话按钮存在。
+    fireEvent.click(screen.getByTestId('main-page-team-chat-close'))
+    expect(screen.queryByTestId('session-team-chat-full')).not.toBeInTheDocument()
+  })
+
   it('shows an interrupted team as interrupted in the header strip, though its tasks read as running', () => {
     const sessionId = 'team-interrupted-strip-session'
     useTeamStore.setState({

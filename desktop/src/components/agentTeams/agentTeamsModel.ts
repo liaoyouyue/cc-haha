@@ -840,6 +840,32 @@ export function formatWorkbenchMessageTime(timestamp: string): string {
 }
 
 /**
+ * Wraps `@name` mentions in a span the bubble styles blue (Pachat's `.at`).
+ * Only names on the roster (plus the synthetic 全体) get wrapped: a member's
+ * own name is an address the server routes, anything else is prose that
+ * happens to contain an @. The span survives DOMPurify, which allows `class`
+ * by default.
+ */
+export function highlightMentions(
+  text: string,
+  snapshot: TeamWorkbenchSnapshot,
+): string {
+  const names = [
+    ...snapshot.team.members.flatMap((member) => (
+      [member.name, member.agentId, teamRoleLabel(member.agentType)]
+        .filter((value): value is string => Boolean(value?.trim()))
+    )),
+    '全体',
+  ]
+  if (names.length === 0 || !text.includes('@')) return text
+  const escaped = names
+    .map((name) => name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'))
+    .sort((a, b) => b.length - a.length)
+  const pattern = new RegExp(`@(${escaped.join('|')})(?=[\\s。,.!?？!：:]|$)`, 'g')
+  return text.replace(pattern, '<span class="mention">@$1</span>')
+}
+
+/**
  Elapsed label for a running task anchored at `startedAt` ISO timestamp,
  relative to `nowMs`. Empty when the anchor is unusable. Under a minute
  shows seconds, then minutes, then hours+minutes.

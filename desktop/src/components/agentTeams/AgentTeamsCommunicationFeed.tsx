@@ -16,6 +16,7 @@ import { useTranscriptFind } from './useTranscriptFind'
 import {
   formatWorkbenchMessageTime,
   getMemberAvatarKey,
+  highlightMentions,
   parseWorkbenchMessageBody,
   resolveTeamMemberIdentity,
   type MemberAvatarKey,
@@ -35,6 +36,8 @@ function isAllMention(candidate: MentionCandidate): candidate is typeof ALL_MENT
 
 /** Beyond this the body collapses behind a "show more" toggle. */
 const COLLAPSED_BODY_CHARS = 260
+/** Avatars stacked in the chat head before the rest are implied. */
+const MAX_STACKED_HEADER_AVATARS = 6
 
 type ParsedMessageRow = {
   message: TeamWorkbenchMessage
@@ -197,6 +200,29 @@ function feedRowFindText({ message, body, category }: VisibleFeedRow, t: Transla
   return [categoryLabel(category, t), task, time, message.from, recipient, text].join('\n')
 }
 
+/**
+ * Pachat-style time separators: a message that landed more than 5 minutes
+ * after the one above it (older, in this newest-first list) starts a new
+ * time group. The row carries the boundary so the render can draw the
+ * divider; a 5-minute gap between turns is a conversation beat.
+ */
+const TIME_GROUP_GAP_MS = 5 * 60 * 1000
+
+function messageTimeMs(timestamp: string): number {
+  const ms = Date.parse(timestamp)
+  return Number.isNaN(ms) ? 0 : ms
+}
+
+/** The time-group boundary label, or null when the row continues its group. */
+function timeGroupLabel(previous: TeamWorkbenchMessage | undefined, current: TeamWorkbenchMessage): string | null {
+  if (!previous) return null
+  // The list renders newest-first, so a row is older than the one above it;
+  // a gap older than 5 minutes means a new (earlier) conversation beat.
+  const gap = messageTimeMs(previous.timestamp) - messageTimeMs(current.timestamp)
+  if (gap <= TIME_GROUP_GAP_MS) return null
+  return formatWorkbenchMessageTime(current.timestamp)
+}
+
 export function AgentTeamsCommunicationFeed({
   snapshot,
   fill = false,
@@ -211,6 +237,8 @@ export function AgentTeamsCommunicationFeed({
   const t = useTranslation()
   const [filter, setFilter] = useState<FeedFilter>('all')
   const [pinError, setPinError] = useState<string | null>(null)
+  // The user is the one human in the group; every roster entry is an agent.
+  const agentCount = snapshot.team.members.length
 
   const rows = useMemo(() => snapshot.messages
     .map((message): ParsedMessageRow => {
@@ -269,7 +297,14 @@ export function AgentTeamsCommunicationFeed({
       .then(() => useTeamStore.getState().fetchWorkbench(snapshot.team.name))
       .catch(() => setPinError(t('agentTeams.communication.pinFailed')))
   }, [snapshot.team.incarnationId, snapshot.team.name, t])
-  const reveal = useProgressiveReveal(visibleRows.length, filter)
+  // 清屏 bumps the reveal's reset key, which restarts it at the newest page —
+  // a local view reset; the message history itself is untouched.
+  const [clearKey, setClearKey] = useState(0)
+  const reveal = useProgressiveReveal(visibleRows.length, `${filter}:${clearKey}`)
+  const clearFeed = useCallback(() => {
+    setClearKey((current) => current + 1)
+    reveal.scrollRootRef.current?.scrollTo({ top: 0 })
+  }, [reveal.scrollRootRef])
   const mountedRows = visibleRows.slice(0, reveal.limit)
   useTranscriptFind({
     rows: visibleRows,
@@ -290,16 +325,42 @@ export function AgentTeamsCommunicationFeed({
       ].join(' ')}
     >
       <div className="shrink-0 border-b border-[var(--color-border)] px-3.5 py-3">
-        <div className="flex min-w-0 items-baseline gap-2">
-          <h3 className="text-[15px] font-semibold tracking-[-0.2px]">
-            {t('agentTeams.communication.title')}
-          </h3>
-          <span
-            data-testid="agent-teams-message-count"
-            className="font-mono text-[12px] tabular-nums text-[var(--color-text-tertiary)]"
-          >
-            {t('agentTeams.communication.count', { count: rows.length })}
-          </span>
+        {/* Pachat-style chat head: group name + member summary + stacked avatars. */}
+        <div className="flex min-w-0 items-center gap-3">
+          <div className="min-w-0 flex-1">
+            <div className="flex min-w-0 items-baseline gap-2">
+              <h3 className="text-[15px] font-semibold tracking-[-0.2px]">
+                {t('agentTeams.communication.title')}
+              </h3>
+              <span
+                data-testid="agent-teams-message-count"
+                className="font-mono text-[12px] tabular-nums text-[var(--color-text-tertiary)]"
+              >
+                {t('agentTeams.communication.count', { count: rows.length })}
+              </span>
+            </div>
+            <p
+              data-testid="agent-teams-group-summary"
+              className="mt-0.5 truncate text-[12px] text-[var(--color-text-tertiary)]"
+            >
+              {t('agentTeams.communication.groupSummary', {
+                agents: agentCount,
+                humans: 1,
+              })}
+            </p>
+          </div>
+          <div className="flex shrink-0 items-center" aria-hidden="true">
+            {snapshot.team.members.slice(0, MAX_STACKED_HEADER_AVATARS).map((member, index) => (
+              <img
+                key={member.agentId}
+                src={MEMBER_AVATARS[getMemberAvatarKey(member, member.agentId === snapshot.team.leadAgentId)]}
+                alt=""
+                draggable={false}
+                className="h-[30px] w-[30px] select-none rounded-full object-contain ring-[2.5px] ring-[var(--color-surface)]"
+                style={{ marginLeft: index === 0 ? 0 : -7, zIndex: MAX_STACKED_HEADER_AVATARS - index }}
+              />
+            ))}
+          </div>
         </div>
 
         <div
@@ -368,28 +429,33 @@ export function AgentTeamsCommunicationFeed({
           </div>
         ) : (
           <div data-find-transcript="" className="divide-y divide-[var(--color-border)]">
-            {mountedRows.map(({ message, body, category, repeats }, index) => (
-              <FeedRow
-                key={message.id}
-                message={message}
-                body={body}
-                category={category}
-                repeats={repeats}
-                isLatest={index === 0}
-                snapshot={snapshot}
-                onFocusTask={onFocusTask}
-                pinned={pinnedIds.has(message.id)}
-                onTogglePin={togglePin}
-                t={t}
-              />
-            ))}
+            {mountedRows.map(({ message, body, category, repeats }, index) => {
+              // Newest-first: the row "before" this one on screen is index-1.
+              const groupLabel = timeGroupLabel(mountedRows[index - 1]?.message, message)
+              return (
+                <FeedRow
+                  key={message.id}
+                  message={message}
+                  body={body}
+                  category={category}
+                  repeats={repeats}
+                  isLatest={index === 0}
+                  timeGroupLabel={groupLabel}
+                  snapshot={snapshot}
+                  onFocusTask={onFocusTask}
+                  pinned={pinnedIds.has(message.id)}
+                  onTogglePin={togglePin}
+                  t={t}
+                />
+              )
+            })}
           </div>
         )}
         <AgentTeamsRevealMore reveal={reveal} remaining={visibleRows.length - mountedRows.length} />
       </div>
 
       {snapshot.team.members.length > 0 && !snapshot.deletedAt ? (
-        <CommunicationComposer snapshot={snapshot} t={t} />
+        <CommunicationComposer snapshot={snapshot} onClearFeed={clearFeed} t={t} />
       ) : snapshot.team.members.length > 0 ? (
         // The team is gone: say so instead of leaving the user with no input
         // box and no reason.
@@ -451,9 +517,12 @@ function groupChatErrorText(error: unknown, t: TranslationFn): string {
  */
 function CommunicationComposer({
   snapshot,
+  onClearFeed,
   t,
 }: {
   snapshot: TeamWorkbenchSnapshot
+  /** Clears the local scroll view back to the newest page. */
+  onClearFeed?: () => void
   t: TranslationFn
 }) {
   const [text, setText] = useState('')
@@ -461,6 +530,7 @@ function CommunicationComposer({
   const [error, setError] = useState<string | null>(null)
   const [undelivered, setUndelivered] = useState<string[]>([])
   const [activeIndex, setActiveIndex] = useState(0)
+  const [mentionMenuOpen, setMentionMenuOpen] = useState(false)
   const inputRef = useRef<HTMLInputElement>(null)
   const members = snapshot.team.members
 
@@ -542,10 +612,11 @@ function CommunicationComposer({
   }
 
   const placeholder = t('agentTeams.communication.composePlaceholder')
+  const mentionMenu = mentionMenuOpen || (pickerOpen && matches.length > 0)
 
   return (
     <div className="relative shrink-0 border-t border-[var(--color-border)] bg-[var(--color-surface)] px-3.5 py-2">
-      {pickerOpen && matches.length > 0 ? (
+      {mentionMenu && matches.length > 0 ? (
         <ul
           role="listbox"
           aria-label={t('agentTeams.communication.mentionMembers')}
@@ -556,7 +627,10 @@ function CommunicationComposer({
               <button
                 type="button"
                 onMouseDown={(event) => event.preventDefault()}
-                onClick={() => pick(member)}
+                onClick={() => {
+                  pick(member)
+                  setMentionMenuOpen(false)
+                }}
                 className={[
                   'flex w-full min-w-0 items-center gap-2 rounded-[var(--radius-sm)] px-2 py-1.5 text-left outline-none',
                   member === active
@@ -576,6 +650,16 @@ function CommunicationComposer({
         </ul>
       ) : null}
 
+      {/* Pachat-style composer: identity line above, tools row beside the input. */}
+      <p data-testid="agent-teams-composer-as" className="mb-1 ml-1 flex items-center gap-1.5 text-[12px] text-[var(--color-text-secondary)]">
+        <span
+          className="inline-flex h-[20px] w-[20px] shrink-0 items-center justify-center rounded-full bg-[var(--color-primary)] text-[9px] font-semibold text-[var(--color-on-primary)]"
+          aria-hidden="true"
+        >
+          我
+        </span>
+        {t('agentTeams.communication.composerAs', { name: t('agentTeams.communication.tagYou') })}
+      </p>
       <div className="flex items-center gap-1.5">
         <input
           ref={inputRef}
@@ -583,6 +667,7 @@ function CommunicationComposer({
           onChange={(event) => {
             setText(event.target.value)
             setActiveIndex(0)
+            setMentionMenuOpen(false)
             setError(null)
           }}
           onKeyDown={onKeyDown}
@@ -590,6 +675,19 @@ function CommunicationComposer({
           aria-label={placeholder}
           className="h-8 min-w-0 flex-1 rounded-[var(--radius-card-inner)] border border-[var(--color-border)] bg-[var(--color-surface)] px-2.5 text-xs text-[var(--color-text-primary)] outline-none transition-[border-color,box-shadow] duration-150 placeholder:text-[var(--color-text-tertiary)] hover:border-[var(--color-outline)] focus:border-[var(--color-border-focus)] focus:shadow-[var(--shadow-focus-ring)]"
         />
+        <button
+          type="button"
+          data-testid="agent-teams-composer-mention"
+          aria-label={t('agentTeams.communication.mentionMembers')}
+          aria-expanded={mentionMenu}
+          onClick={() => {
+            setMentionMenuOpen((open) => !open)
+            inputRef.current?.focus()
+          }}
+          className="inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-[var(--radius-sm)] text-[12px] font-semibold text-[var(--color-text-tertiary)] outline-none transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-info)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+        >
+          @
+        </button>
         <IconButton
           icon={<ArrowUp size={14} strokeWidth={1.75} aria-hidden="true" />}
           label={t('agentTeams.communication.send')}
@@ -600,6 +698,19 @@ function CommunicationComposer({
           disabled={!text.trim() || sending}
           onClick={() => void send()}
         />
+      </div>
+      <div className="mt-1 flex items-center gap-2">
+        <button
+          type="button"
+          data-testid="agent-teams-composer-clear"
+          onClick={() => {
+            onClearFeed?.()
+            setError(null)
+          }}
+          className="rounded-[var(--radius-sm)] px-1.5 py-0.5 text-[10px] text-[var(--color-text-tertiary)] outline-none transition-colors hover:bg-[var(--color-surface-hover)] hover:text-[var(--color-text-primary)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)]"
+        >
+          {t('agentTeams.communication.clearScreen')}
+        </button>
       </div>
 
       {error ? (
@@ -626,6 +737,7 @@ const FeedRow = memo(function FeedRow({
   category,
   repeats,
   isLatest,
+  timeGroupLabel,
   snapshot,
   onFocusTask,
   pinned,
@@ -638,6 +750,8 @@ const FeedRow = memo(function FeedRow({
   /** How many identical signals in a row this one stands for. */
   repeats: number
   isLatest: boolean
+  /** Set when this row starts a new 5-minute time group; renders the divider. */
+  timeGroupLabel: string | null
   snapshot: TeamWorkbenchSnapshot
   onFocusTask?: (taskId: string | null) => void
   pinned: boolean
@@ -723,15 +837,37 @@ const FeedRow = memo(function FeedRow({
     openMemberSession(participant.member, snapshot.team, snapshot)
   }
   const Icon = transportIcon(message.kind)
+  // Pachat-style: the user's own group messages sit on the right, everyone
+  // else on the left. The server addresses the user's chat as `from: 'user'`.
+  const isOwnMessage = message.from === 'user'
+  const isLeadSender = isLeadIdentity(message.from, snapshot)
 
   return (
-    <article {...rowProps} className="relative mx-auto w-full max-w-[880px] px-6 py-3.5">
+    <article
+      {...rowProps}
+      data-message-own={isOwnMessage ? 'true' : 'false'}
+      className={[
+        'relative mx-auto w-full max-w-[880px] px-6 py-2.5',
+        isOwnMessage ? 'flex flex-row-reverse' : '',
+      ].filter(Boolean).join(' ')}
+    >
+      {timeGroupLabel ? (
+        <div
+          data-testid={`agent-teams-message-${message.id}-time-group`}
+          className="absolute inset-x-0 top-0 z-[1] flex justify-center"
+          aria-hidden="true"
+        >
+          <span className="rounded-full bg-[var(--color-surface-container-high)] px-2 py-0.5 font-mono text-[10px] tabular-nums text-[var(--color-text-tertiary)]">
+            {timeGroupLabel}
+          </span>
+        </div>
+      ) : null}
       {isLatest ? (
         <span className="absolute bottom-3 left-0 top-3 w-0.5 rounded-r-full bg-[var(--color-info)]" aria-hidden="true" />
       ) : null}
 
-      {/* WeChat-style: avatar on the left, nickname above the bubble, body inside. */}
-      <div className="flex min-w-0 gap-2.5">
+      {/* Pachat-style: avatar beside a column of name + identity tag + time, then the bubble. */}
+      <div className={['flex min-w-0 items-start gap-2.5', isOwnMessage ? 'flex-row-reverse' : ''].filter(Boolean).join(' ')}>
         <ParticipantFigure
           participant={senderParticipant}
           name={message.from}
@@ -741,8 +877,8 @@ const FeedRow = memo(function FeedRow({
           t={t}
           bubbleLayout
         />
-        <div className="min-w-0 flex-1">
-          <div className="flex min-w-0 items-baseline gap-2">
+        <div className={['min-w-0 flex-1', isOwnMessage ? 'flex flex-col items-end' : ''].filter(Boolean).join(' ')}>
+          <div className="flex min-w-0 flex-wrap items-center gap-x-2 gap-y-1">
             <span
               data-testid={`agent-teams-message-${message.id}-from`}
               className="min-w-0 truncate text-[11px] font-semibold"
@@ -750,6 +886,15 @@ const FeedRow = memo(function FeedRow({
             >
               {localizedParticipantName(message.from, snapshot)}
             </span>
+            {isOwnMessage ? (
+              <span className="shrink-0 rounded-full bg-[var(--color-text-primary)] px-1.5 text-[10px] font-semibold leading-[17px] text-[var(--color-surface)]">
+                {t('agentTeams.communication.tagYou')}
+              </span>
+            ) : isLeadSender ? (
+              <span className="shrink-0 rounded-full bg-[var(--color-tertiary-container)] px-1.5 text-[10px] font-semibold leading-[17px] text-[var(--color-tertiary)]">
+                {t('agentTeams.communication.tagLead')}
+              </span>
+            ) : null}
             <time
               dateTime={message.timestamp}
               className="shrink-0 font-mono text-[10px] tabular-nums text-[var(--color-text-tertiary)]"
@@ -793,13 +938,20 @@ const FeedRow = memo(function FeedRow({
           <div
             data-testid={`agent-teams-message-${message.id}-body`}
             data-collapsed={collapsed ? 'true' : 'false'}
-            className="relative mt-1.5 inline-block max-w-full rounded-2xl rounded-tl-sm bg-[var(--color-surface-container-low)] px-3.5 py-2.5 text-[13px] leading-[1.6] text-[var(--color-text-primary)]"
+            className={[
+              'relative mt-1.5 inline-block max-w-full px-3.5 py-2.5 text-[13px] leading-[1.6] text-[var(--color-text-primary)]',
+              // Pachat bubble corners: others 6/16/16/16, own 16/6/16/16; the
+              // user's own bubbles get the human tint instead of the agent gray.
+              isOwnMessage
+                ? 'rounded-[16px_6px_16px_16px] bg-[var(--color-success-container)] text-[var(--color-on-success-container)]'
+                : 'rounded-[6px_16px_16px_16px] bg-[var(--color-surface-container-low)]',
+            ].join(' ')}
           >
             <div className={collapsed ? 'max-h-[148px] overflow-hidden' : ''}>
               <MarkdownRenderer
-                content={text}
+                content={highlightMentions(text, snapshot)}
                 variant="compact"
-                className="prose-p:first:mt-0 prose-p:last:mb-0 prose-p:text-[13px] prose-p:leading-[1.55] prose-li:text-[13px] prose-li:leading-[1.55] prose-headings:first:mt-0 prose-headings:text-[var(--color-text-primary)] prose-code:text-[11px]"
+                className="prose-p:first:mt-0 prose-p:last:mb-0 prose-p:text-[13px] prose-p:leading-[1.55] prose-li:text-[13px] prose-li:leading-[1.55] prose-headings:first:mt-0 prose-headings:text-[var(--color-text-primary)] prose-code:text-[11px] [&_.mention]:text-[var(--color-info)] [&_.mention]:font-medium prose-blockquote:my-0 prose-blockquote:mb-1.5 prose-blockquote:border-l-[3px] prose-blockquote:border-[var(--color-outline)] prose-blockquote:pl-2.5 prose-blockquote:text-[12px] prose-blockquote:leading-snug prose-blockquote:text-[var(--color-text-tertiary)]"
               />
             </div>
             {collapsed ? (

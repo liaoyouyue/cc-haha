@@ -54,7 +54,8 @@ import { getWorktreeDisplayName, WorktreeDetails } from '../components/chat/Work
 import { WorkspaceSurface } from '../components/workbench/WorkspaceSurface'
 import { AgentTeamsStrip } from '../components/agentTeams/AgentTeamsSummary'
 import { AgentTeamsCommunicationFeed } from '../components/agentTeams/AgentTeamsCommunicationFeed'
-import { endedBeforeAnyMemberJoined, getWorkbenchPhase, snapshotWithHistoricalMembers } from '../components/agentTeams/agentTeamsModel'
+import { AgentTeamsMemberSidebar } from '../components/agentTeams/AgentTeamsMemberSidebar'
+import { endedBeforeAnyMemberJoined, getWorkbenchPhase, memberLabel, snapshotWithHistoricalMembers } from '../components/agentTeams/agentTeamsModel'
 import { isAntigravitySwarmPaused } from '../lib/teamRunning'
 import {
   SessionActivityPanel,
@@ -433,6 +434,15 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
       ? snapshotWithHistoricalMembers(agentTeamsSnapshots, agentTeamsSnapshots.length - 1)
       : undefined
   ), [agentTeamsSnapshots])
+  // 新群建成（team.name 从无到有）时自动进入全宽群聊；手动「回到对话」后不再抢开。
+  const autoOpenedTeamRef = useRef<string | null>(null)
+  const activeTeamName = agentTeamsSnapshot?.team.name
+  useEffect(() => {
+    if (!activeTeamName) return
+    if (autoOpenedTeamRef.current === activeTeamName) return
+    autoOpenedTeamRef.current = activeTeamName
+    setTeamChatFull(true)
+  }, [activeTeamName])
   const interruptedTeamName = useTeamPlanStore(interruptedTeamNameOf(activeTabId))
   const activeTeamStartedAt = useTeamStore((s) => activeTabId
     ? s.activeTeamStartedAtBySession[activeTabId]
@@ -1099,7 +1109,20 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
                       {t('agentTeams.communication.backToChat')}
                     </button>
                   </div>
-                  <AgentTeamsCommunicationFeed snapshot={agentTeamsSnapshot} fill />
+                  <div className="flex min-h-0 flex-1">
+                    <AgentTeamsCommunicationFeed snapshot={agentTeamsSnapshot} fill />
+                    {!isMobileLayout ? (
+                      <AgentTeamsMemberSidebar
+                        snapshot={agentTeamsSnapshot}
+                        onMemberSelect={(member) => {
+                          // 复用 ChatInput 的插入队列：@名字 追加进主输入框。
+                          useChatStore.getState().queueComposerInsertion(activeTabId!, {
+                            text: `@${memberLabel(member)} `,
+                          })
+                        }}
+                      />
+                    ) : null}
+                  </div>
                 </div>
               ) : null}
               {trajectoryOpened && activeTabId && !isMobileLayout ? (
