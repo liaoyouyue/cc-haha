@@ -210,26 +210,6 @@ async function userMessagesLead(h: Harness, toLead: string[] = []) {
   return toLead
 }
 
-test('a chat-only roster waits for an addressed message without waking the other members or host', async () => {
-  const h = await startHarness(['writer', 'reviewer'], { tasks: [], instructedAtLaunch: [] })
-  try {
-    await h.waitFor(() => h.leadRequests.length > 0, 'roster launch notice')
-    expect(h.requests).toHaveLength(0)
-    const { teamService } = await import('./teamService.js')
-    await teamService.sendGroupMessage(h.teamName, '@writer 只回答这句', { incarnationId: h.incarnationId })
-    await h.waitFor(() => h.requests.length > 0, 'addressed member receives group message')
-    await h.waitFor(async () => (await h.teamMember('writer'))?.isActive === false, 'addressed member finishes')
-    expect(h.requests.map(request => request.agent)).toEqual(['writer'])
-    expect(h.requests[0]!.prompt).toContain('只回答这句')
-    expect(h.requests[0]!.prompt).toContain('Work as writer')
-    // Only the writer finished a turn; the reviewer was never woken. The idle
-    // notification is written after the turn ends, so wait for it first.
-    await h.waitFor(async () => (await h.leadNotifications()).some(report => report.from === 'writer'), 'writer idle report')
-    expect((await h.leadNotifications()).map(report => report.from)).toEqual(['writer'])
-    expect((await h.teamMember('reviewer'))?.isActive).toBe(false)
-  } finally { await h.cleanup() }
-}, 20_000)
-
 async function messageMember(h: Harness, to: string, from: string, text: string) {
   const { writeToMailbox } = await import('../../utils/teammateMailbox.js')
   await writeToMailbox(to, { from, text, timestamp: new Date().toISOString() }, h.teamName)

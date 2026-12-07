@@ -18,8 +18,6 @@ import type { RuntimeSelection } from '@/types/runtime'
 import type { SelectableEffortLevel } from '@/types/settings'
 import type { TeamDetail, TeamMember } from '@/types/team'
 import { normalizeModelReasoningEffort } from '../../../../src/shared/modelReasoning'
-import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
-import { teamErrorText } from '@/components/agentTeams/agentTeamsModel'
 import type { TeamRuntimeControlView } from '../../../../src/shared/teamRuntimeControl'
 
 const STATE_LABELS: Record<TeamRuntimeControlView['status'], TranslationKey> = {
@@ -97,8 +95,8 @@ export function AgentTeamsRuntimeControls({ team, readOnly = false }: { team: Te
   const canResume = (control.status === 'paused' || control.status === 'partial') && !entry.busy && !entry.pauseRequested && !entry.error
   const canPause = !entry.pauseRequested && status !== 'pausing' && status !== 'paused'
   const errors = [...new Set([
-    teamErrorText(entry.errorCode, entry.error, t), control.error,
-    ...control.members.map(member => member.error ? `${teamRoleLabel(member.name) || member.name}: ${member.error}` : null),
+    entry.error, control.error,
+    ...control.members.map(member => member.error ? `${member.name}: ${member.error}` : null),
   ].filter((message): message is string => Boolean(message)))]
   const changedMembers = editableMembers.filter(member => drafts[member.agentId] && !sameRuntime(runtimeOf(member), drafts[member.agentId]!))
   const batchMember = editableMembers.find(member => selected.includes(member.agentId))
@@ -120,8 +118,11 @@ export function AgentTeamsRuntimeControls({ team, readOnly = false }: { team: Te
     setDrafts(current => Object.fromEntries(Object.entries(current).map(([id, runtime]) => {
       if (!selected.includes(id)) return [id, runtime]
       const provider = providers.find(candidate => candidate.id === runtime.providerId)
-      const effortLevel = provider && level !== 'auto'
-        ? normalizeModelReasoningEffort(runtime.modelId, level, provider.apiFormat, getProviderModelCapabilityOverride(provider, runtime.modelId), getBundledPresetReasoningProviderKind(provider.presetId))
+      // 'auto' is a harness-level synthetic value, not a provider wire level —
+      // store it verbatim; the server resolves it per request.
+      const wireLevel = level === 'auto' ? undefined : level
+      const effortLevel = provider && wireLevel !== undefined
+        ? normalizeModelReasoningEffort(runtime.modelId, wireLevel, provider.apiFormat, getProviderModelCapabilityOverride(provider, runtime.modelId), getBundledPresetReasoningProviderKind(provider.presetId))
         : level
       return [id, effortLevel ? { ...runtime, effortLevel } : runtime]
     })))
@@ -183,9 +184,9 @@ export function AgentTeamsRuntimeControls({ team, readOnly = false }: { team: Te
       </div>
       <div className="mt-4 space-y-3">
         {editableMembers.map(member => <div key={member.sessionId} className="v6c-glass-card flex min-w-0 flex-wrap items-center gap-3 rounded-[var(--radius-card-inner)] border border-[var(--color-border)] p-3">
-          <Checkbox label={teamRoleLabel(member.name) || member.agentId} checked={selected.includes(member.agentId)} disabled={!canEdit || saving} containerClassName="min-w-0 flex-1" onChange={event => setSelected(ids => event.target.checked ? [...ids, member.agentId] : ids.filter(id => id !== member.agentId))} />
+          <Checkbox label={member.name || member.agentId} checked={selected.includes(member.agentId)} disabled={!canEdit || saving} containerClassName="min-w-0 flex-1" onChange={event => setSelected(ids => event.target.checked ? [...ids, member.agentId] : ids.filter(id => id !== member.agentId))} />
           {drafts[member.agentId] && <div className="min-w-[180px] flex-[1_1_280px]">
-            <ModelSelector appearance="field" fluid effortEditable ariaLabel={`${teamRoleLabel(member.name) || member.agentId} · ${t('teamPlan.model')}`} runtimeSelection={drafts[member.agentId]} disabled={!canEdit || saving} onRuntimeSelectionChange={runtime => updateDraft(member.agentId, runtime)} />
+            <ModelSelector appearance="field" fluid effortEditable ariaLabel={`${member.name || member.agentId} · ${t('teamPlan.model')}`} runtimeSelection={drafts[member.agentId]} disabled={!canEdit || saving} onRuntimeSelectionChange={runtime => updateDraft(member.agentId, runtime)} />
           </div>}
           {drafts[member.agentId]?.effortLevel && <Button size="sm" variant="ghost" disabled={!canEdit || saving} onClick={() => setDrafts(current => ({ ...current, [member.agentId]: { ...current[member.agentId]!, effortLevel: undefined } }))}>{t('agentTeams.runtime.defaultEffort')}</Button>}
         </div>)}

@@ -1298,9 +1298,7 @@ export async function launchTeamPlanRuntime(plan: TeamPlanRecord): Promise<{ mem
     // tasks gets its instructions only once one of them is ready. Handing them
     // out at once let members start before the work they depend on existed.
     const startingTasks = await listTasks(getCanonicalTeamTaskListId(plan.teamName))
-    // Chat-first rosters (no tasks yet) also wait: their brief goes out only
-    // with the user's first message, not at launch.
-    const waiting = new Set(members.filter(member => !startingTasks.some(task => task.owner === member.name && task.status !== 'completed') || waitsForDependencies(member.name, startingTasks)).map(member => member.id))
+    const waiting = new Set(members.filter(member => waitsForDependencies(member.name, startingTasks)).map(member => member.id))
     await startTeamWorkersBarrier(members, async member => {
       if (launch.stopped || !conversationService.hasSession(plan.sessionId)) throw new Error('Team launch cancelled')
       const id = randomUUID()
@@ -1543,10 +1541,6 @@ export function hasActiveTeamWorkForParent(parentSessionId: string): boolean {
       if (worker.autoContinue || worker.starting || worker.powerOperations) return true
       if (!conversationService.hasSession(worker.sessionId)) continue
       if (team?.members.find(entry => entry.sessionId === worker.sessionId)?.isActive) return true
-      // Chat-first rosters idle in a waiting state between user messages. That
-      // is a live conversation, not finished work: without this the lead's idle
-      // cleanup would stop the team and the group chat would only work once.
-      if (conversationService.hasSession(worker.sessionId)) return true
     }
   }
   return false

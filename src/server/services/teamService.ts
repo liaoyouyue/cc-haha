@@ -19,7 +19,6 @@ import { readMemberFailure } from '../../utils/swarm/turnFailure.js'
 import { unescapeXmlAttr } from '../../utils/xml.js'
 import {
   MAILBOX_HISTORY_SUFFIX,
-  getInboxPath,
   readMailboxHistoryAtPath,
   writeToMailbox,
 } from '../../utils/teammateMailbox.js'
@@ -36,15 +35,11 @@ import {
   getCanonicalTeamTaskListId,
   readTaskListLifecycleState,
   readTaskListSnapshot,
-  sanitizePathComponent,
   withTaskListLifecycleLock,
 } from '../../utils/tasks.js'
 import type { TaskListLifecycleState } from '../../utils/tasks.js'
-import { cleanupTeamDirectories, sanitizeName } from '../../utils/swarm/teamHelpers.js'
+import { cleanupTeamDirectories } from '../../utils/swarm/teamHelpers.js'
 import { parseMemberCommand, unsupportedMemberCommandReason } from '../../utils/swarm/memberCommand.js'
-import { readTeamPlan } from '../../utils/swarm/teamPlanStore.js'
-import { formatTeamChatMessage, parseTeamChatMessage, teammateSender } from '../../utils/swarm/teamChat.js'
-import { teamMemberAliases } from '../../shared/teamRoleLabels.js'
 import type { TaskInfo } from './taskService.js'
 import { powerActivityClock } from './powerActivityClock.js'
 import {
@@ -150,7 +145,6 @@ export type TeamWorkbenchSnapshot = {
   team: TeamDetail
   tasks: TaskInfo[]
   messages: TeamWorkbenchMessage[]
-  pinnedMessageIds?: string[]
   deletedAt?: string
 }
 
@@ -1489,30 +1483,6 @@ export class TeamService {
   private readonly archiveWriteLocks = new Map<string, Promise<unknown>>()
   private pendingMemberMessages = 0
 
-  // The group-chat read path used to re-parse every recipient's full JSONL on
-  // each poll. Cache the accumulated transcript keyed by team+incarnation+agent
-  // and re-fetch with the page signature+cursor, so a member that has not
-  // written anything new returns an empty delta instead of a full re-parse.
-  private groupTranscriptCache = new Map<string, {
-    signature: string
-    cursor: string
-    messages: TranscriptMessage[]
-  }>()
-
-  /**
-   * The cache holds every member's full transcript, so it must not grow
-   * without bound. Drop the oldest entries once there are more teams than the
-   * cap; the next read rebuilds them.
-   */
-  private static readonly GROUP_TRANSCRIPT_CACHE_LIMIT = 32
-  private pruneGroupTranscriptCache(): void {
-    while (this.groupTranscriptCache.size > TeamService.GROUP_TRANSCRIPT_CACHE_LIMIT) {
-      const oldest = this.groupTranscriptCache.keys().next()
-      if (oldest.done) return
-      this.groupTranscriptCache.delete(oldest.value)
-    }
-  }
-
   constructor(options: {
     sessionLocator?: Pick<typeof sessionService, 'findSessionFile'>
     sessionReader?: Pick<typeof sessionService, 'getSessionMessages'>
@@ -1921,7 +1891,7 @@ export class TeamService {
     teamName: string,
     agentId: string,
     content: string,
-    options?: { leadSessionId?: string, startLeader?: (sessionId: string) => Promise<void>, incarnationId?: string },
+    options?: { leadSessionId?: string; startLeader?: (sessionId: string) => Promise<void> },
   ): Promise<SendAntigravitySwarmMessageResponse | void> {
     if (isAntigravitySwarmTeamName(teamName)) {
       this.pendingMemberMessages += 1
@@ -1956,211 +1926,11 @@ export class TeamService {
     this.pendingMemberMessages += 1
     powerActivityClock.changed()
     try {
-      // A stale window must not reach a team that was rebuilt under a new
-      // incarnation — same guard the group-chat entry has.
-      if (options?.incarnationId) {
-        const config = await this.loadTeamConfig(teamName)
-        if (teamIncarnationId(config) !== options.incarnationId) {
-          throw new ApiError(409, 'Team changed; reopen the current group', 'TEAM_CHANGED')
-        }
-      }
       await this.writeMemberMessage(teamName, agentId, text)
     } finally {
       this.pendingMemberMessages -= 1
       powerActivityClock.changed()
     }
-  }
-
-  async sendGroupMessage(
-    teamName: string,
-    content: string,
-    options: { incarnationId: string },
-  ): Promise<{ undeliveredTo: string[] }> {
-    const text = content.trim()
-    if (!text || text.length > 32_000) throw ApiError.badRequest('A group message of at most 32000 characters is required')
-    this.pendingMemberMessages += 1
-    powerActivityClock.changed()
-    try {
-      // No task-list lifecycle lock: a group message only writes mailboxes and
-      // reads transcripts, it never touches the task DAG. Holding the lock
-      // across the transcript read stalled every task mutation in the team.
-      {
-        const config = await this.loadTeamConfig(teamName)
-        if (teamIncarnationId(config) !== options.incarnationId) throw new ApiError(409, 'Team changed; reopen the current group', 'TEAM_CHANGED')
-        const plan = await readTeamPlan(teamName)
-        if (plan && (!plan.approvedSnapshot || !['running', 'launching'].includes(plan.state))) {
-          // A stopped team still has its approval on record: say what actually
-          // happened instead of asking the user to approve the roster again.
-          const stopped = plan.approvedSnapshot && plan.state !== 'review_pending' && plan.state !== 'draft'
-          throw new ApiError(409,
-            stopped ? 'This team is no longer running. Resume it before chatting.' : 'Approve the team roster before chatting',
-            stopped ? 'TEAM_NOT_RUNNING' : 'TEAM_NOT_APPROVED')
-        }
-        let target = config.members.find(member => member.agentId === config.leadAgentId)
-        let body = text
-        // "@全体开工" must reach the broadcast too: only an ASCII identifier
-        // character right after the word means the user typed something else.
-        const broadcastMatch = /^@(?:all|全体)(?![A-Za-z0-9_-])/i.exec(text)
-        const addressed = text.startsWith('@')
-        if (broadcastMatch) {
-          body = text.slice(broadcastMatch[0].length).trim()
-          if (!body) throw ApiError.badRequest('Message content is required after @all')
-          if (body.startsWith('@')) throw ApiError.badRequest('Address one group member at a time')
-          // Same gate as a single @member: an approved roster limits recipients to
-          // approved teammates; with no plan file yet nothing is gated. The host never gets it.
-          const broadcastTargets = config.members.filter(member => (
-            member.agentId !== config.leadAgentId
-            && (!plan?.approvedSnapshot || plan.approvedSnapshot.members.some(approved => approved.name === member.name))
-          ))
-          if (broadcastTargets.length === 0) throw new ApiError(409, 'No approved members to address', 'TEAM_NOT_APPROVED')
-          const command = parseMemberCommand(body)
-          const unsupported = command && unsupportedMemberCommandReason(command)
-          if (unsupported) throw new ApiError(400, unsupported, 'MEMBER_COMMAND_UNSUPPORTED')
-          const messages = await this.readGroupChatMessages(config)
-          const context = messages.filter(message => message.kind !== 'system' && (message.from !== 'user' || message.id.startsWith('mailbox:team-chat:')))
-            .slice(-12).map(message => ({ from: message.from, text: message.text.slice(0, 2_000) }))
-          // One id shared by every copy, so the feed shows a single broadcast with all recipients.
-          const id = `team-chat:${crypto.randomUUID()}`
-          const payload = {
-            id, from: 'user', timestamp: new Date().toISOString(),
-            text: formatTeamChatMessage({ id, content: `@all ${body}` }, context),
-          }
-          // Fan out in parallel: each member has its own inbox file, so writes
-          // never contend with one another, and a slow mailbox must not delay
-          // every later recipient.
-          const results = await Promise.allSettled(
-            broadcastTargets.map(async member => ({
-              name: member.name,
-              delivered: await writeToMailbox(member.name, payload, teamName),
-            })),
-          )
-          const failed: string[] = []
-          for (let i = 0; i < results.length; i++) {
-            const result = results[i]
-            if (result.status === 'rejected' || !result.value.delivered) failed.push(broadcastTargets[i].name)
-          }
-          if (failed.length === broadcastTargets.length) throw new ApiError(503, 'Could not deliver the group message. Try again.', 'MAILBOX_UNAVAILABLE')
-          if (failed.length > 0) console.warn(`[teamService] @all partially delivered; failed: ${failed.join(', ')}`)
-          // The host does not receive the broadcast, so it would never know it
-          // happened. A copy in its inbox keeps the group consistent.
-          const host = config.members.find(member => member.agentId === config.leadAgentId)
-          if (host) await writeToMailbox(host.name, payload, teamName)
-          return { undeliveredTo: failed }
-        }
-        if (addressed) {
-          const rest = text.slice(1)
-          // Case-insensitive, and a CJK character may follow the name with no
-          // space ("@Writer你好"): only an ASCII identifier character without a
-          // separator means the user typed a different, unknown name.
-          // A member answers to its own name first, and to the Chinese label of
-          // its role only when that label is unique in this team — two members
-          // of the same role are told apart by their own names.
-          const candidates = [...config.members]
-            .flatMap(member => teamMemberAliases(member.name, member.agentType).map(alias => ({ member, alias })))
-            .sort((left, right) => right.alias.length - left.alias.length)
-          const ambiguous = new Set(
-            [...config.members]
-              .flatMap(member => teamMemberAliases(member.name, member.agentType).slice(1))
-              .filter(alias => config.members.filter(member =>
-                teamMemberAliases(member.name, member.agentType).includes(alias)).length > 1),
-          )
-          const matched = candidates.find(({ member, alias }) => (
-            member.name.toLowerCase() === alias.toLowerCase()
-            && rest.slice(0, alias.length).toLowerCase() === alias.toLowerCase()
-            && !/[A-Za-z0-9_-]/.test(rest.charAt(alias.length))
-          )) ?? candidates.find(({ member, alias }) => (
-            !ambiguous.has(alias)
-            && rest.slice(0, alias.length).toLowerCase() === alias.toLowerCase()
-            && !/[A-Za-z0-9_-]/.test(rest.charAt(alias.length))
-          ))
-          target = matched?.member
-          if (!target) throw ApiError.badRequest('Unknown @member; choose a member from this group')
-          // Cut off what was actually typed — the alias may be shorter or longer
-          // than the member's own name.
-          body = rest.slice(matched!.alias.length).replace(/^[\s，。！？,:!?；、：]+/, '')
-          if (body.startsWith('@')) throw ApiError.badRequest('Address one group member at a time')
-        }
-        if (!target) throw ApiError.notFound('The group host is not available')
-        // The lead is the group host, not a plan member: only @addressed
-        // teammates need to appear in the approved roster. Addressing the host
-        // by name reaches it the same way an unaddressed message does.
-        if (addressed && plan?.approvedSnapshot && target.agentId !== config.leadAgentId) {
-          const approved = plan.approvedSnapshot.members.some(member => member.name === target!.name)
-          if (!approved) throw new ApiError(403, `${target.name} was not approved for this team`, 'MEMBER_NOT_APPROVED')
-        }
-        if (!body) throw ApiError.badRequest('Message content is required after @member')
-        const command = parseMemberCommand(body)
-        const unsupported = command && unsupportedMemberCommandReason(command)
-        if (unsupported) throw new ApiError(400, unsupported, 'MEMBER_COMMAND_UNSUPPORTED')
-        const messages = await this.readGroupChatMessages(config)
-        // ponytail: 只附最近十二条、每条两千字；长讨论需要时再按模型上下文预算裁剪。
-        const context = messages.filter(message => message.kind !== 'system' && (message.from !== 'user' || message.id.startsWith('mailbox:team-chat:')))
-          .slice(-12).map(message => ({ from: message.from, text: message.text.slice(0, 2_000) }))
-        const id = `team-chat:${crypto.randomUUID()}`
-        const delivered = await writeToMailbox(target.name, {
-          id, from: 'user', timestamp: new Date().toISOString(),
-          text: formatTeamChatMessage({ id, content: text }, context),
-        }, teamName)
-        if (!delivered) throw new ApiError(503, 'Could not deliver the group message. Try again.', 'MAILBOX_UNAVAILABLE')
-      }
-    } finally {
-      this.pendingMemberMessages -= 1
-      powerActivityClock.changed()
-    }
-  }
-
-  private async readGroupChatMessages(config: TeamFileRaw): Promise<TeamWorkbenchMessage[]> {
-    const messages = await this.readWorkbenchMessages(config.name)
-    const groupMessages = new Map(messages.filter(message => message.id.startsWith('mailbox:team-chat:')).map(message => [message.id.slice('mailbox:'.length), message]))
-    if (groupMessages.size === 0) return messages
-    const recipients = new Set([...groupMessages.values()].flatMap(message => message.recipients))
-    for (const member of config.members) {
-      if (!recipients.has(path.basename(getInboxPath(member.name, config.name), '.json'))) continue
-      const cacheKey = `${config.name}:${teamIncarnationId(config)}:${member.agentId}`
-      const cached = this.groupTranscriptCache.get(cacheKey)
-      const page = await this.getMemberTranscriptPage(config.name, member.agentId, cached
-        ? { signature: cached.signature, cursor: cached.cursor }
-        : {})
-      // A reset means the transcript was truncated or replaced; the cached
-      // history no longer applies and the fresh page is the new baseline.
-      const transcript = cached && !page.reset && page.signature === cached.signature
-        ? cached.messages
-        : cached && !page.reset
-          ? [...cached.messages, ...page.messages]
-          : page.messages
-      this.groupTranscriptCache.set(cacheKey, { signature: page.signature, cursor: page.cursor, messages: transcript })
-      this.pruneGroupTranscriptCache()
-      // The turn a reply belongs to: the group message that asked for it. A
-      // member may answer in several assistant entries (before and after a tool
-      // call), so the turn stays open until the next message replaces it.
-      let turn: TeamWorkbenchMessage | undefined
-      for (const entry of transcript) {
-        const text = typeof entry.content === 'string' ? entry.content : Array.isArray(entry.content)
-          ? entry.content.filter(block => block?.type === 'text' && typeof block.text === 'string').map(block => block.text).join('\n') : ''
-        if (entry.type === 'user') {
-          const request = parseTeamChatMessage(text)
-          // A tool_result arrives as a 'user' entry with no text. Clearing the
-          // turn there dropped the member's answer after any tool call; only a
-          // real user message that is not a team-chat envelope ends the turn.
-          if (request) {
-            turn = groupMessages.get(request.id)
-          } else if (text.trim()) {
-            // A private message to the member ends the open group turn. A
-            // runtime-injected instruction (from task-list and friends) does
-            // not: it arrives between the question and the answer and would
-            // swallow the answer.
-            const sender = teammateSender(text)
-            if (sender === null || sender === 'user') turn = undefined
-          }
-        } else if (entry.type === 'assistant' && turn && text.trim() && !entry.parentToolUseId) {
-          messages.push({
-            id: `${turn.id}:reply:${entry.id}`, from: member.name, to: '*', recipients: [], kind: 'broadcast', text,
-            timestamp: entry.timestamp,
-          })
-        }
-      }
-    }
-    return messages.sort((left, right) => left.timestamp.localeCompare(right.timestamp) || left.id.localeCompare(right.id))
   }
 
   private async writeMemberMessage(teamName: string, agentId: string, text: string): Promise<void> {
@@ -2204,48 +1974,6 @@ export class TeamService {
    * must not know where any of these files live, and this method never marks an
    * inbox entry as read or otherwise mutates CLI state.
    */
-  private pinsPath(teamName: string): string {
-    return path.join(this.getTeamsDir(), sanitizeName(teamName), 'pins.json')
-  }
-
-  private async readPinnedMessageIds(teamName: string): Promise<string[]> {
-    try {
-      const raw: unknown = JSON.parse(await fs.readFile(this.pinsPath(teamName), 'utf8'))
-      return Array.isArray(raw) ? raw.filter((id): id is string => typeof id === 'string') : []
-    } catch {
-      return []
-    }
-  }
-
-  /** Pin or unpin one group message. Pins are shared by the whole team. */
-  async setGroupMessagePinned(teamName: string, messageId: string, pinned: boolean, options: { incarnationId: string }): Promise<void> {
-    if (!messageId || messageId.length > 200) throw ApiError.badRequest('A valid message id is required')
-    // Validate the message OUTSIDE the lifecycle lock: the group-message read
-    // walks every member transcript, and holding the task lock across that
-    // would stall claimTask / TaskUpdate for the whole team on every pin.
-    const config = await this.loadTeamConfig(teamName)
-    if (teamIncarnationId(config) !== options.incarnationId) throw new ApiError(409, 'Team changed; reopen the current group', 'TEAM_CHANGED')
-    const messages = await this.readGroupChatMessages(config)
-    if (!messages.some(message => message.id === messageId)) throw ApiError.notFound('Group message not found')
-    await withTaskListLifecycleLock(getCanonicalTeamTaskListId(teamName), async () => {
-      const current = new Set(await this.readPinnedMessageIds(teamName))
-      if (pinned) current.add(messageId)
-      else current.delete(messageId)
-      const file = this.pinsPath(teamName)
-      await fs.mkdir(path.dirname(file), { recursive: true })
-      const temporary = `${file}.tmp.${process.pid}.${Date.now()}`
-      try {
-        // Exclusive create: a pre-planted symlink at the temp path must not turn
-        // this write into an arbitrary-file overwrite.
-        await fs.writeFile(temporary, JSON.stringify([...current], null, 2), { encoding: 'utf8', flag: 'wx' })
-        await fs.rename(temporary, file)
-      } catch (error) {
-        await fs.unlink(temporary).catch(() => {})
-        throw error
-      }
-    })
-  }
-
   async getWorkbench(name: string): Promise<TeamWorkbenchSnapshot> {
     const antigravityNativeId = nativeSessionIdFromSwarmTeamName(name)
     if (antigravityNativeId) {
@@ -2255,11 +1983,7 @@ export class TeamService {
       if (!snapshot) throw ApiError.notFound(`Team not found: ${name}`)
       return snapshot
     }
-    // The task-list replay boundary is the locked read; the group messages are
-    // mailbox and transcript state, and reading those walks every member's
-    // transcript. Holding the lifecycle lock across that would stall every
-    // task mutation in the team for the duration of the read.
-    const { config, team, tasks, taskSnapshot } = await withTaskListLifecycleLock(getCanonicalTeamTaskListId(name), async () => {
+    return withTaskListLifecycleLock(getCanonicalTeamTaskListId(name), async () => {
       const config = await this.loadTeamConfig(name)
       const taskListId = getCanonicalTeamTaskListId(config.name)
       const discoveredTeam = await this.getTeam(name)
@@ -2283,26 +2007,23 @@ export class TeamService {
           }
           return left.id.localeCompare(right.id)
         })
-      return { config, team, tasks, taskSnapshot }
-    })
-    const messages = await this.readGroupChatMessages(config)
-    const pinnedMessageIds = await this.readPinnedMessageIds(name)
-    const canonical = JSON.stringify({ team, tasks, messages, pinnedMessageIds })
+      const messages = await this.readWorkbenchMessages(name)
+      const canonical = JSON.stringify({ team, tasks, messages })
 
-    const snapshot: TeamWorkbenchSnapshot = {
-      version: hash(canonical),
-      // This is the task-list replay boundary, captured after the locked read.
-      // It orders transcript tail repair against the mutable DAG rather than
-      // against unrelated roster or mailbox I/O.
-      generatedAt: taskSnapshot.capturedAt,
-      taskListRevision: taskSnapshot.revision,
-      team,
-      tasks,
-      messages,
-      pinnedMessageIds,
-    }
-    await this.archiveWorkbenchSnapshot(snapshot)
-    return snapshot
+      const snapshot: TeamWorkbenchSnapshot = {
+        version: hash(canonical),
+        // This is the task-list replay boundary, captured after the locked read.
+        // It orders transcript tail repair against the mutable DAG rather than
+        // against unrelated roster or mailbox I/O.
+        generatedAt: taskSnapshot.capturedAt,
+        taskListRevision: taskSnapshot.revision,
+        team,
+        tasks,
+        messages,
+      }
+      await this.archiveWorkbenchSnapshot(snapshot)
+      return snapshot
+    })
   }
 
   /**
@@ -2435,9 +2156,6 @@ export class TeamService {
         existing?.snapshots.at(-1),
       )
       const latest = existing?.snapshots.at(-1)
-      // Idle polls keep producing the same version. Skip the whole rewrite
-      // instead of re-serializing and writing the archive every few seconds.
-      if (latest && latest.version === snapshotWithRoster.version && !latest.deletedAt && !snapshotWithRoster.deletedAt) return
       const incomingAt = Date.parse(snapshotWithRoster.generatedAt)
       const latestAt = latest ? Date.parse(latest.generatedAt) : Number.NEGATIVE_INFINITY
       const incomingRevision = snapshotWithRoster.taskListRevision
@@ -2819,10 +2537,6 @@ export class TeamService {
 
       await this.getWorkbench(name)
       await cleanupTeamDirectories(config.name)
-      // The cache holds the team's transcripts; they are gone with the team.
-      for (const key of [...this.groupTranscriptCache.keys()]) {
-        if (key.startsWith(`${config.name}:`)) this.groupTranscriptCache.delete(key)
-      }
       await this.markWorkbenchArchiveDeleted(
         config.name,
         config.leadSessionId,
@@ -2851,9 +2565,7 @@ export class TeamService {
    * Excludes the team-lead inbox since the leader is already in config.
    */
   private async discoverInboxMembers(teamName: string): Promise<string[]> {
-    // The writer sanitizes the team name into the directory; reading the raw
-    // name found no inbox at all for a team whose name needed sanitizing.
-    const inboxDir = path.join(this.getTeamsDir(), sanitizePathComponent(teamName), 'inboxes')
+    const inboxDir = path.join(this.getTeamsDir(), teamName, 'inboxes')
 
     try {
       const files = await fs.readdir(inboxDir)
@@ -2869,9 +2581,7 @@ export class TeamService {
   private async readWorkbenchMessages(
     teamName: string,
   ): Promise<TeamWorkbenchMessage[]> {
-    // The writer sanitizes the team name into the directory; reading the raw
-    // name found no inbox at all for a team whose name needed sanitizing.
-    const inboxDir = path.join(this.getTeamsDir(), sanitizePathComponent(teamName), 'inboxes')
+    const inboxDir = path.join(this.getTeamsDir(), teamName, 'inboxes')
     // Read entries leave {recipient}.json for {recipient}.history.jsonl, so a
     // recipient is known from either file.
     const recipients = new Set<string>()
@@ -2978,12 +2688,10 @@ export class TeamService {
     const recipients = Array.from(message.recipients).sort()
     let protocolType: string | undefined
     let taskId: string | undefined
-    let text = id.startsWith('mailbox:team-chat:')
-      ? parseTeamChatMessage(message.text)?.content ?? message.text
-      : message.text
+    let text = message.text
 
     try {
-      const structured = JSON.parse(text) as Record<string, unknown>
+      const structured = JSON.parse(message.text) as Record<string, unknown>
       if (typeof structured.type === 'string') protocolType = structured.type
       if (typeof structured.taskId === 'string') taskId = structured.taskId
       if (typeof structured.subject === 'string') text = structured.subject
@@ -3451,16 +3159,14 @@ export class TeamService {
       entry.durationMs >= 0
         ? entry.durationMs
         : undefined
-    // Real transcripts persist the subagent link as parent_tool_use_id (snake_case).
-    const parentToolUseId = typeof entry.parentToolUseId === 'string'
-      ? entry.parentToolUseId
-      : typeof entry.parent_tool_use_id === 'string' ? entry.parent_tool_use_id : undefined
     const transcriptMessage: TranscriptMessage = {
       id: (entry.uuid as string) || crypto.randomUUID(),
       type: entryType as TranscriptMessage['type'],
       content,
       timestamp: (entry.timestamp as string) || new Date().toISOString(),
-      ...(parentToolUseId ? { parentToolUseId } : {}),
+      ...(typeof entry.parentToolUseId === 'string'
+        ? { parentToolUseId: entry.parentToolUseId }
+        : {}),
       ...(model ? { model } : {}),
       ...(entry.toolUseResult !== undefined ? { toolUseResult: entry.toolUseResult } : {}),
       ...(durationMs !== undefined ? { durationMs } : {}),

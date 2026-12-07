@@ -108,8 +108,7 @@ import { AgentTeamChip } from '@/components/chat/AgentTeamChip'
 import { ComputerUseEnableDialog } from '@/components/computer-use/ComputerUseEnableDialog'
 import { BrowserUseEnableDialog, BrowserUseTargetPill } from '@/components/browser-use/BrowserUseEnableDialog'
 import { AgentTeamsCostDialog } from '@/components/agentTeams/AgentTeamsCostDialog'
-import { withAgentTeamPresetRequest, withAgentTeamRosterRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
-import { AgentTeamPresetDialog } from '@/components/chat/AgentTeamPresetDialog'
+import { withAgentTeamRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { executeFastSlashCommand } from '@/lib/fastModeCommand'
 import { recordRecentSkills } from '@/lib/recentSkills'
@@ -1058,7 +1057,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
       ? withBrowserUseRequest(serializedText, capabilityMenu.browserUse.preferredTarget)
       : serializedText
     const contentForModel = sendAsTeam
-      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : (capabilityMenu.agentTeamRoster.length > 0 ? withAgentTeamRosterRequest(capabilityMenu.agentTeamRoster, contentWithBrowser) : withAgentTeamPresetRequest(capabilityMenu.agentTeamPreset, contentWithBrowser)))
+      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : withAgentTeamRequest(contentWithBrowser))
       : contentWithBrowser
     // The local server drops a frame over its input budget by closing the
     // socket, and the client would only reconnect: the first turn, with its
@@ -1795,7 +1794,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
                 className="flex flex-wrap items-center gap-1.5 pt-1.5"
               >
                 {capabilityMenu.agentTeamArmed ? (
-                  <AgentTeamChip touch roster={capabilityMenu.agentTeamRoster} onRemove={capabilityMenu.disarmAgentTeam} />
+                  <AgentTeamChip touch onRemove={capabilityMenu.disarmAgentTeam} />
                 ) : null}
                 {capabilityMenu.browserUse.armed ? (
                   <BrowserUseTargetPill
@@ -1861,11 +1860,10 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
                   <ComputerUseEnableDialog {...capabilityMenu.computerUseConsent} />
                   <BrowserUseEnableDialog {...capabilityMenu.browserUseConsent} />
                   <AgentTeamsCostDialog allowDismiss {...capabilityMenu.agentTeamsNotice} />
-                  <AgentTeamPresetDialog {...capabilityMenu.agentTeamPresetDialog} />
                 </div>
 
                 {!isMobileComposer && capabilityMenu.agentTeamArmed ? (
-                  <AgentTeamChip roster={capabilityMenu.agentTeamRoster} onRemove={capabilityMenu.disarmAgentTeam} />
+                  <AgentTeamChip onRemove={capabilityMenu.disarmAgentTeam} />
                 ) : null}
 
                 {!isMobileComposer && capabilityMenu.browserUse.armed ? (

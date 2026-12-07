@@ -66,8 +66,7 @@ import { AgentTeamChip } from './AgentTeamChip'
 import { ComputerUseEnableDialog } from '@/components/computer-use/ComputerUseEnableDialog'
 import { BrowserUseEnableDialog, BrowserUseTargetPill } from '@/components/browser-use/BrowserUseEnableDialog'
 import { AgentTeamsCostDialog } from '@/components/agentTeams/AgentTeamsCostDialog'
-import { withAgentTeamPresetRequest, withAgentTeamRosterRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
-import { AgentTeamPresetDialog } from './AgentTeamPresetDialog'
+import { withAgentTeamRequest, withAntigravitySwarmRequest } from '@/lib/agentTeamRequest'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { recordRecentSkills } from '@/lib/recentSkills'
 import { composerReferencesApi, mentionProviderId } from '@/api/composerReferences'
@@ -1275,7 +1274,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
       ? withBrowserUseRequest(joinedContent, capabilityMenu.browserUse.preferredTarget)
       : joinedContent
     const contentForModel = sendAsTeam
-      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : (capabilityMenu.agentTeamRoster.length > 0 ? withAgentTeamRosterRequest(capabilityMenu.agentTeamRoster, contentWithBrowser) : withAgentTeamPresetRequest(capabilityMenu.agentTeamPreset, contentWithBrowser)))
+      ? (isAntigravity ? withAntigravitySwarmRequest(contentWithBrowser) : withAgentTeamRequest(contentWithBrowser))
       : contentWithBrowser
     const displayContent = text || (
       workspaceReferences.length > 0
@@ -2200,7 +2199,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
               className="flex flex-wrap items-center gap-1.5 pt-1.5"
             >
               {capabilityMenu.agentTeamArmed ? (
-                <AgentTeamChip touch roster={capabilityMenu.agentTeamRoster} onRemove={capabilityMenu.disarmAgentTeam} />
+                <AgentTeamChip touch onRemove={capabilityMenu.disarmAgentTeam} />
               ) : null}
               {capabilityMenu.browserUse.armed ? (
                 <BrowserUseTargetPill
@@ -2276,11 +2275,10 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
                     <ComputerUseEnableDialog {...capabilityMenu.computerUseConsent} />
                     <BrowserUseEnableDialog {...capabilityMenu.browserUseConsent} />
                     <AgentTeamsCostDialog allowDismiss {...capabilityMenu.agentTeamsNotice} />
-                    <AgentTeamPresetDialog {...capabilityMenu.agentTeamPresetDialog} />
                   </div>
 
                   {!isMobileComposer && capabilityMenu.agentTeamArmed && !isMemberSession ? (
-                    <AgentTeamChip roster={capabilityMenu.agentTeamRoster} onRemove={capabilityMenu.disarmAgentTeam} />
+                    <AgentTeamChip onRemove={capabilityMenu.disarmAgentTeam} />
                   ) : null}
 
                   {!isMobileComposer && capabilityMenu.browserUse.armed && !isMemberSession ? (

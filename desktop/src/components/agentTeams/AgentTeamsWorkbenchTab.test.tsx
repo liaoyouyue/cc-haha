@@ -86,17 +86,24 @@ describe('AgentTeamsWorkbenchTab', () => {
     vi.unstubAllGlobals()
   })
 
-  it('opens with the chat feed as the main pane and the canvas in a side rail', () => {
+  it('opens the 400px communication feed from a collapsed 56px rail', () => {
     installTimeline()
 
     render(<AgentTeamsWorkbenchTab tabId="__team__lead-session" leadSessionId="lead-session" />)
     expect(screen.getByRole('button', { name: /Back to session/ }).parentElement!.parentElement!.className).toContain('min-w-0')
 
-    // Chat-first: the feed fills the tab, the canvas sits in a collapsible rail.
-    expect(screen.getByTestId('agent-teams-communication')).toBeTruthy()
-    expect(screen.getByTestId('agent-teams-communication-pane')).toBeTruthy()
-    expect(screen.getByTestId('agent-teams-office-viewport')).toBeTruthy()
-    expect(screen.getByTestId('agent-teams-communication-rail')).toBeTruthy()
+    expect(screen.getByTestId('agent-teams-canvas')).toBeTruthy()
+    expect(screen.queryByTestId('agent-teams-communication')).toBeNull()
+    expect(screen.queryByTestId('agent-teams-communication-pane')).toBeNull()
+
+    const rail = screen.getByTestId('agent-teams-communication-rail')
+    expect(rail.className).toContain('w-14')
+    fireEvent.click(rail)
+
+    const pane = screen.getByTestId('agent-teams-communication-pane')
+    expect(pane.className).toContain('w-[400px]')
+    expect(screen.queryByTestId('agent-teams-communication-rail')).toBeNull()
+    expect(screen.getByTestId('agent-teams-communication').className).toContain('h-full')
     expect(screen.getByText('Review is in progress.')).toBeTruthy()
     expect(screen.queryByRole('button', { name: /Open the workbench full screen/i })).toBeNull()
     expect(screen.getByRole('button', { name: 'Back to session' })).toBeTruthy()
@@ -131,7 +138,7 @@ describe('AgentTeamsWorkbenchTab', () => {
 
     const inspector = screen.getByTestId('agent-teams-member-inspector')
     expect(inspector.getAttribute('data-member-id')).toBe('reviewer@t')
-    expect(screen.getByTestId('agent-teams-communication-pane')).toBeTruthy()
+    expect(screen.getByTestId('agent-teams-communication-pane').className).toContain('w-[400px]')
     expect(useTabStore.getState().activeTabId).toBe(teamTabId)
     expect(screen.queryByRole('button', { name: 'Return to workbench' })).toBeNull()
 
@@ -149,6 +156,6 @@ describe('AgentTeamsWorkbenchTab', () => {
       expect(screen.getByTestId('agent-teams-canvas')).toBeTruthy()
     })
     expect(screen.getByTestId('agent-teams-canvas-member-reviewer@t')).toBeTruthy()
-    expect(screen.getByTestId('agent-teams-communication-pane')).toBeTruthy()
+    expect(screen.getByTestId('agent-teams-communication-rail').className).toContain('w-14')
   })
 })

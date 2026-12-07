@@ -139,26 +139,10 @@ export const teamsApi = {
     )
   },
 
-  sendMemberMessage(teamName: string, agentId: string, content: string, incarnationId?: string) {
+  sendMemberMessage(teamName: string, agentId: string, content: string) {
     return api.post<{ ok: true }>(
       `/api/teams/${encodeURIComponent(teamName)}/members/${encodeURIComponent(agentId)}/messages`,
-      { content, ...(incarnationId ? { incarnationId } : {}) },
-    )
-  },
-
-  /** Pin or unpin one group message for the whole team. */
-  setGroupMessagePinned(teamName: string, messageId: string, pinned: boolean, incarnationId: string) {
-    return api.post<{ ok: true }>(
-      `/api/teams/${encodeURIComponent(teamName)}/messages/${encodeURIComponent(messageId)}/pin`,
-      { pinned, incarnationId },
-    )
-  },
-
-  /** One group-chat delivery: the server routes it (host, or the @mentioned member). */
-  sendGroupMessage(teamName: string, content: string, incarnationId: string) {
-    return api.post<{ ok: true; undeliveredTo?: string[] }>(
-      `/api/teams/${encodeURIComponent(teamName)}/messages`,
-      { content, incarnationId },
+      { content },
     )
   },
 

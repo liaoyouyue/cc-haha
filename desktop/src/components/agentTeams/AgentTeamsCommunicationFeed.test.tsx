@@ -1,15 +1,19 @@
 import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
-import { Profiler } from 'react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { getConversationFindController } from '../search/conversationFindBridge'
 import { FindInPageModal } from '../search/FindInPageModal'
 import { useSettingsStore } from '../../stores/settingsStore'
-import { useTeamStore } from '@/stores/teamStore'
-import { teamsApi } from '@/api/teams'
 import type { TeamMember, TeamWorkbenchMessage, TeamWorkbenchSnapshot } from '../../types/team'
 import { AgentTeamsCommunicationFeed } from './AgentTeamsCommunicationFeed'
+import { formatWorkbenchMessageTime } from './agentTeamsModel'
 import { REVEAL_PAGE_SIZE } from './useProgressiveReveal'
 
+// Every mounted row formats its time once per render, which makes the spy a
+// count of row renders.
+vi.mock('./agentTeamsModel', async (importOriginal) => {
+  const actual = await importOriginal<typeof import('./agentTeamsModel')>()
+  return { ...actual, formatWorkbenchMessageTime: vi.fn(actual.formatWorkbenchMessageTime) }
+})
 
 function message(overrides: Partial<TeamWorkbenchMessage> & { id: string }): TeamWorkbenchMessage {
   return {
@@ -211,7 +215,7 @@ describe('AgentTeamsCommunicationFeed', () => {
     expect(document.body.textContent).not.toContain('Custom event')
   })
 
-  it('keeps authored Markdown readable and uses bubble avatars with meta routing', () => {
+  it('keeps authored Markdown readable and uses compact 22px routing figures', () => {
     render(<AgentTeamsCommunicationFeed snapshot={snapshot([
       message({
         id: 'markdown',
@@ -225,11 +229,9 @@ describe('AgentTeamsCommunicationFeed', () => {
     expect(row.querySelector('h2')?.textContent).toBe('Finding A')
     expect(row.querySelector('strong')?.textContent).toBe('Key evidence')
     expect(row.textContent).not.toContain('## Finding A')
-    // Bubble layout: the sender name lives in the header row above the bubble
-    // (the avatar column also carries an sr-only copy of it).
-    expect(screen.getAllByTestId('agent-teams-message-markdown-from')[0]?.textContent).toBe('builder@team-a')
-    expect(screen.getAllByTestId('agent-teams-message-markdown-to')[0]?.textContent).toBe('reviewer')
-    expect(screen.getByTestId('agent-teams-message-markdown-from-avatar').className).toContain('h-[34px]')
+    expect(screen.getByTestId('agent-teams-message-markdown-from').textContent).toBe('builder@team-a')
+    expect(screen.getByTestId('agent-teams-message-markdown-to').textContent).toBe('reviewer')
+    expect(screen.getByTestId('agent-teams-message-markdown-from-avatar').className).toContain('h-[22px]')
     expect(screen.getByTestId('agent-teams-message-markdown-from-avatar').getAttribute('data-avatar-key')).toBe('server-engineer')
     expect(screen.getByTestId('agent-teams-message-markdown-to-avatar').getAttribute('data-avatar-key')).toBe('security-reviewer')
   })
@@ -334,18 +336,15 @@ describe('AgentTeamsCommunicationFeed', () => {
     // Kept small: mounting hundreds of Markdown rows in jsdom takes seconds and
     // timed out under the parallel suite.
     it('pages all the way to the oldest message, then stops offering more', () => {
-      // Two full page reveals plus a remainder: enough to cross page boundaries
-      // without mounting the whole history, which times out in jsdom.
-      const total = REVEAL_PAGE_SIZE * 2 + 10
-      render(<AgentTeamsCommunicationFeed snapshot={snapshot(longHistory(total))} />)
+      render(<AgentTeamsCommunicationFeed snapshot={snapshot(longHistory(130))} />)
 
       let pages = 1
       while (screen.queryByRole('button', { name: /Show earlier messages/ })) {
         fireEvent.click(screen.getByRole('button', { name: /Show earlier messages/ }))
         pages += 1
       }
-      expect(pages).toBe(Math.ceil(total / REVEAL_PAGE_SIZE))
-      expect(mountedIds()).toHaveLength(total)
+      expect(pages).toBe(Math.ceil(130 / REVEAL_PAGE_SIZE))
+      expect(mountedIds()).toHaveLength(130)
       expect(mountedIds().at(-1)).toBe('m-0')
     })
 
@@ -368,26 +367,17 @@ describe('AgentTeamsCommunicationFeed', () => {
     it('leaves mounted rows alone when re-rendered with the same snapshot', () => {
       const history = snapshot(longHistory(553))
       const onFocusTask = vi.fn()
-      // Count committed renders of the list subtree with the React Profiler,
-      // which does not depend on mocking a module the feed imports.
-      let commits = 0
-      const onRender = () => { commits += 1 }
-      const view = render(
-        <Profiler id="feed" onRender={onRender}>
-          <AgentTeamsCommunicationFeed snapshot={history} onFocusTask={onFocusTask} />
-        </Profiler>,
-      )
+      const view = render(<AgentTeamsCommunicationFeed snapshot={history} onFocusTask={onFocusTask} />)
+      const rowRenders = vi.mocked(formatWorkbenchMessageTime)
 
       // The workbench re-renders the feed every second while following live.
-      commits = 0
-      view.rerender(
-        <Profiler id="feed" onRender={onRender}>
-          <AgentTeamsCommunicationFeed snapshot={history} onFocusTask={onFocusTask} />
-        </Profiler>,
-      )
-      // Same snapshot: the feed commits, but memoized rows must not re-render.
-      expect(mountedIds().length).toBeGreaterThan(0)
-      expect(commits).toBeGreaterThan(0)
+      rowRenders.mockClear()
+      view.rerender(<AgentTeamsCommunicationFeed snapshot={history} onFocusTask={onFocusTask} />)
+      expect(rowRenders).not.toHaveBeenCalled()
+
+      // A new snapshot re-renders what is mounted, and only that.
+      view.rerender(<AgentTeamsCommunicationFeed snapshot={{ ...history }} onFocusTask={onFocusTask} />)
+      expect(rowRenders).toHaveBeenCalledTimes(REVEAL_PAGE_SIZE)
     })
 
     describe('with a scroll observer', () => {
@@ -560,53 +550,6 @@ describe('AgentTeamsCommunicationFeed', () => {
 
       view.unmount()
       expect(getConversationFindController()).toBeNull()
-    })
-  })
-
-  describe('member open buttons', () => {
-    it('pins a message: the button calls the API, the strip shows it, and unpinning removes it', async () => {
-      const setPinned = vi.fn().mockResolvedValue({ ok: true })
-      const original = (teamsApi as unknown as { setGroupMessagePinned?: unknown }).setGroupMessagePinned
-      ;(teamsApi as unknown as { setGroupMessagePinned: unknown }).setGroupMessagePinned = setPinned
-      try {
-        const base = [message({ id: 'p1', from: 'builder', to: 'lead', recipients: ['lead'], text: 'keep this decision' })]
-        const view = render(<AgentTeamsCommunicationFeed snapshot={snapshot(base)} />)
-        expect(screen.queryByTestId('agent-teams-pinned-strip')).toBeNull()
-        fireEvent.click(screen.getByTestId('agent-teams-message-p1-pin'))
-        await waitFor(() => expect(setPinned).toHaveBeenCalledWith('team-a', 'p1', true, ''))
-        // The API result refetches the workbench; mirror that with a pinned snapshot.
-        const pinned = { ...snapshot(base), pinnedMessageIds: ['p1'] }
-        view.rerender(<AgentTeamsCommunicationFeed snapshot={pinned} />)
-        expect(screen.getByTestId('agent-teams-pinned-strip').textContent).toContain('keep this decision')
-        fireEvent.click(within(screen.getByTestId('agent-teams-pinned-strip')).getByRole('button', { name: /Unpin|取消置顶|Unpin message/ }))
-        await waitFor(() => expect(setPinned).toHaveBeenLastCalledWith('team-a', 'p1', false, ''))
-      } finally {
-        ;(teamsApi as unknown as { setGroupMessagePinned: unknown }).setGroupMessagePinned = original
-      }
-    })
-    it('opens the sender member session; unknown identities get no button', () => {
-      const openMemberSession = vi.fn()
-      const original = useTeamStore.getState().openMemberSession
-      useTeamStore.setState({ openMemberSession } as never)
-      try {
-        render(<AgentTeamsCommunicationFeed snapshot={snapshot([
-          message({ id: 'r1', from: 'builder', to: 'lead', recipients: ['lead'], text: 'report body' }),
-          message({ id: 'r2', from: 'outside-user', to: 'lead', recipients: ['lead'], text: 'not on roster' }),
-        ])} />)
-
-        // Rostered sender shows the button and calls openMemberSession with that member.
-        fireEvent.click(screen.getByTestId('agent-teams-message-r1-from-open'))
-        expect(openMemberSession).toHaveBeenCalledTimes(1)
-        const call = openMemberSession.mock.calls[0] as unknown as [{ agentId: string }, { name: string }]
-        expect(call[0].agentId).toBe('builder@team-a')
-        expect(call[1].name).toBe('team-a')
-        // team asserted via call[1]
-
-        // The unknown sender has no open button.
-        expect(screen.queryByTestId('agent-teams-message-r2-from-open')).toBeNull()
-      } finally {
-        useTeamStore.setState({ openMemberSession: original } as never)
-      }
     })
   })
 })

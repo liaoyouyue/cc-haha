@@ -1,5 +1,5 @@
 import { create } from 'zustand'
-import { ApiError, apiErrorCode } from '@/api/client'
+import { ApiError } from '@/api/client'
 import { teamsApi, type MemberRuntimeUpdateResponse } from '@/api/teams'
 import { t } from '@/i18n'
 import type { TeamDetail } from '@/types/team'
@@ -19,8 +19,6 @@ export type TeamRuntimeControlEntry = {
   operation: 'resume' | 'save' | null
   pauseRequested: boolean
   error: string | null
-  /** The server's error code, so the UI can say what went wrong in the user's language. */
-  errorCode?: string
 }
 
 export const EMPTY_TEAM_RUNTIME_CONTROL: TeamRuntimeControlEntry = {
@@ -95,10 +93,7 @@ export const useTeamRuntimeControlStore = create<TeamRuntimeControlState>((set, 
     return control
   }
   const fail = (key: string, error: unknown) => update(key, entry => ({
-    ...entry,
-    loading: false,
-    error: error instanceof Error ? error.message : String(error),
-    errorCode: error instanceof ApiError ? apiErrorCode(error) : undefined,
+    ...entry, loading: false, error: error instanceof Error ? error.message : String(error),
   }))
 
   return {

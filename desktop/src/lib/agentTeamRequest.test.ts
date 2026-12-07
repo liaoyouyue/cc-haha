@@ -5,7 +5,6 @@ import {
   isAntigravitySwarmRequest,
   stripAgentTeamRequest,
   withAgentTeamRequest,
-  withAgentTeamRosterRequest,
   withAntigravitySwarmRequest,
 } from './agentTeamRequest'
 
@@ -37,20 +36,6 @@ describe('agent team request', () => {
     expect(restored.content).not.toContain('agent-team-request')
     expect(restored.content).not.toContain(AGENT_TEAM_REQUEST_INSTRUCTION)
     expect(restored.modelContent).toBe(sent)
-  })
-
-  it('forces tool-backed team creation with an empty task list, no confirmation question', () => {
-    const sent = withAgentTeamRosterRequest(
-      [{ role: 'writer', model: 'm1' }, { role: 'reviewer' }],
-      '聊聊这个方案',
-    )
-    expect(sent).toContain('exactly this roster: writer (model: m1), reviewer')
-    expect(sent).toContain('Create the team now with TeamCreate')
-    expect(sent).toContain('submit a TeamPlan with an empty task list')
-    expect(sent).toContain('do not ask whether to begin')
-    expect(sent).toContain('do not split the message into tasks')
-    expect(sent.endsWith('\n\n聊聊这个方案')).toBe(true)
-    expect(stripAgentTeamRequest(sent)).toEqual({ content: '聊聊这个方案', requested: true })
   })
 
   it('formats Antigravity swarm requests as /swarm without double-prefixing', () => {

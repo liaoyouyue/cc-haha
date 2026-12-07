@@ -32,8 +32,6 @@ export type TeamMember = {
   agentId: string
   name?: string
   role: string
-  /** The built-in role this member was staffed as (team-debugger, …). */
-  agentType?: string
   status: 'running' | 'idle' | 'completed' | 'error'
   activity?: TeamMemberActivity
   /** Why the member's last turn failed. Kept while an automatic retry is pending. */
@@ -93,7 +91,6 @@ export type TeamWorkbenchSnapshot = {
   team: TeamDetail
   tasks: TeamWorkbenchTask[]
   messages: TeamWorkbenchMessage[]
-  pinnedMessageIds?: string[]
   deletedAt?: string
 }
 

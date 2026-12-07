@@ -1,35 +1,10 @@
 import { AGENT_LIFECYCLE_TYPES } from '../../types/team'
-import { teamRoleLabel } from '../../../../src/shared/teamRoleLabels'
 import type {
   TeamMember,
   TeamWorkbenchMessage,
   TeamWorkbenchSnapshot,
   TeamWorkbenchTask,
 } from '../../types/team'
-
-/**
- * The name a member is shown under: the Chinese label of its built-in role
- * (`team-debugger` → 排错员), and the member's own name otherwise.
- */
-export function memberLabel(member: { name?: string, role?: string, agentType?: string }): string {
-  return teamRoleLabel(member.agentType) || member.name || member.role || ''
-}
-
-/**
- * The message for a server error code. The server speaks English; the user
- * reads Chinese, so the codes the team surfaces get a translation and
- * everything else keeps the original text.
- */
-export function teamErrorText(
-  code: string | undefined,
-  fallback: string | null,
-  t: (key: never) => string,
-): string | null {
-  if (!code) return fallback
-  const key = `agentTeams.error.${code}` as never
-  const translated = t(key)
-  return translated === key ? fallback : translated
-}
 
 export type WorkbenchTaskState = 'blocked' | 'open' | 'running' | 'completed'
 /**
@@ -88,8 +63,8 @@ const LANE_GAP = 20
 const TASK_WIDTH = 200
 const TASK_HEIGHT = 92
 const HORIZONTAL_PADDING = 32
-const LANE_TOP = 434
-const TASK_TOP = 466
+const LANE_TOP = 410
+const TASK_TOP = 442
 const ROW_GAP = 14
 const LEGEND_GAP = 12
 const CANVAS_BOTTOM_PADDING = 46
@@ -111,20 +86,12 @@ const WORKER_AVATARS: Array<{
 }> = [
   { key: 'release-engineer', matches: /release|\bbuild\b|package|deploy|\bops\b|\bci\b|ship/ },
   { key: 'security-reviewer', matches: /security|secure|audit|risk|threat|review/ },
-  { key: 'qa-engineer', matches: /\bqa\b|test|quality|verify|verification|debug/ },
+  { key: 'qa-engineer', matches: /\bqa\b|test|quality|verify|verification/ },
   { key: 'ui-designer', matches: /\bui\b|\bux\b|frontend|desktop|design|theme|accessib/ },
-  { key: 'server-engineer', matches: /server|backend|\bapi\b|runtime|watcher|service|contract|implement|develop/ },
+  { key: 'server-engineer', matches: /server|backend|\bapi\b|runtime|watcher|service|contract/ },
   { key: 'data-analyst', matches: /data|research|analyst|replay|state|investigat|explor/ },
   { key: 'docs-coordinator', matches: /docs?|product|spec|writer|coordinat/ },
 ]
-
-// The built-in roles the roster picker staffs. Without this a `team-debugger`
-// falls through the occupational patterns and lands on a random avatar.
-const ROLE_AVATARS: Record<string, Exclude<MemberAvatarKey, 'team-lead'>> = {
-  'team-implementer': 'server-engineer',
-  'team-debugger': 'qa-engineer',
-  'team-reviewer': 'security-reviewer',
-}
 
 function stableHash(value: string): number {
   let hash = 0
@@ -140,9 +107,7 @@ function stableHash(value: string): number {
  */
 export function getMemberAvatarKey(member: TeamMember, isLead = false): MemberAvatarKey {
   if (isLead) return 'team-lead'
-  const byRole = member.agentType ? ROLE_AVATARS[member.agentType] : undefined
-  if (byRole) return byRole
-  const identity = [member.name, member.role, member.agentType, member.agentId, member.currentTask]
+  const identity = [member.name, member.role, member.agentId, member.currentTask]
     .filter(Boolean)
     .join(' ')
     .toLowerCase()
@@ -178,8 +143,6 @@ export type MemberModelDisplay = {
   /** Short chip label, e.g. 'opus'. */
   label: string
   /** Full model id or alias, used for the hover tooltip. */
- /** Effort level when member set one, e.g. 'high'. */
-  effort?: string
   full: string
   /** True when the member runs on the lead's model rather than one of its own. */
   inherited: boolean
@@ -202,7 +165,6 @@ export function resolveMemberModel(
     return {
       label: shortModelLabel(memberModel),
       full: memberModel,
-  effort: member.effortLevel?.trim() || undefined,
       inherited: false,
     }
   }
@@ -211,7 +173,6 @@ export function resolveMemberModel(
     return {
       label: shortModelLabel(resolvedLead),
       full: resolvedLead,
-  effort: member.effortLevel?.trim() || undefined,
       inherited: true,
     }
   }
@@ -445,86 +406,6 @@ export function getWorkbenchTaskState(
   return hasOpenDependency ? 'blocked' : 'open'
 }
 
-/**
- * The newest message a member actually sent, so the board can show what each
- * teammate produced instead of only its name and token count.
- */
-export function latestMemberMessage(
-  snapshot: TeamWorkbenchSnapshot,
-  member: Pick<TeamMember, 'agentId' | 'name'>,
-): TeamWorkbenchMessage | undefined {
-  const aliases = [
-    ...identityAliases(member.agentId),
-    ...(member.name ? identityAliases(member.name) : []),
-  ]
-  let latest: TeamWorkbenchMessage | undefined
-  for (const message of snapshot.messages) {
-    if (!aliases.includes(message.from.trim().toLowerCase())) continue
-    if (!latest || message.timestamp > latest.timestamp) latest = message
-  }
-  return latest
-}
-
-/**
- * What the user has to act on: members whose run failed or stopped, and tasks
- * that cannot start because a dependency is still open. Every entry is read
- * from the snapshot's own records, never inferred from progress bars.
- */
-export type WorkbenchAttentionItem = {
-  kind: 'member' | 'task'
-  id: string
-  title: string
-  detail?: string
-}
-
-export function workbenchAttention(snapshot: TeamWorkbenchSnapshot): WorkbenchAttentionItem[] {
-  const items: WorkbenchAttentionItem[] = []
-
-  for (const member of snapshot.team.members) {
-    const state = getMemberWorkState(member)
-    if (state !== 'error' && state !== 'stopped' && state !== 'retrying') continue
-    items.push({
-      kind: 'member',
-      id: member.agentId,
-      title: member.name || member.role || member.agentId,
-      ...(member.lastError ? { detail: member.lastError } : {}),
-    })
-  }
-
-  const tasksById = new Map(snapshot.tasks.map(task => [task.id, task]))
-  for (const task of snapshot.tasks) {
-    if (task.status === 'in_progress') {
-      // Work marked as running whose owner is not running it any more: the
-      // board would otherwise animate a task nobody is doing.
-      const stalled = stalledTaskOwnerState(task, snapshot)
-      if (!stalled) continue
-      const owner = inferTaskOwner(task, snapshot)
-      items.push({
-        kind: 'task',
-        id: task.id,
-        title: task.subject,
-        detail: owner?.identity,
-      })
-      continue
-    }
-    if (getWorkbenchTaskState(task, tasksById) !== 'blocked') continue
-    // Waiting for a task someone is working on is the normal flow. A task
-    // blocked by work that never started is what actually needs a decision.
-    const blocker = task.blockedBy
-      .map(id => tasksById.get(id))
-      .find(candidate => candidate !== undefined && candidate.status !== 'completed')
-    if (!blocker || blocker.status === 'in_progress') continue
-    items.push({
-      kind: 'task',
-      id: task.id,
-      title: task.subject,
-      detail: blocker.subject,
-    })
-  }
-
-  return items
-}
-
 /** Longest dependency path with deterministic fallbacks for missing nodes/cycles. */
 function taskDepths(tasks: TeamWorkbenchTask[]): Map<string, number> {
   const byId = new Map(tasks.map((task) => [task.id, task]))
@@ -747,7 +628,6 @@ export type WorkbenchMessageBody =
 const NARRATED_PROTOCOL_TYPES = new Set([
   ...AGENT_LIFECYCLE_TYPES,
   'shutdown_response',
-  'review_request',
 ])
 
 const LIFECYCLE_DETAIL_FIELDS = ['idleReason', 'reason', 'detail', 'message'] as const
@@ -838,25 +718,6 @@ export function formatWorkbenchMessageTime(timestamp: string): string {
     ? ''
     : time.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
 }
-
-/**
- Elapsed label for a running task anchored at `startedAt` ISO timestamp,
- relative to `nowMs`. Empty when the anchor is unusable. Under a minute
- shows seconds, then minutes, then hours+minutes.
- */
-export function taskElapsedLabel(startedAt: string, nowMs: number): string {
-  const start = new Date(startedAt).getTime()
-  if (!Number.isFinite(start) || start > nowMs) return ''
-  const elapsedMs = Math.max(0, nowMs - start)
-  const totalSeconds = Math.floor(elapsedMs / 1000)
-  if (totalSeconds < 60) return `${totalSeconds}s`
-  const minutes = Math.floor(totalSeconds / 60)
-  if (minutes < 60) return `${minutes}m`
-  const hours = Math.floor(minutes / 60)
-  const restMinutes = minutes % 60
-  return restMinutes === 0 ? `${hours}h` : `${hours}h${restMinutes}m`
-}
-
 
 export function memberInitials(member: TeamMember): string {
   const source = member.name || member.role || member.agentId.split('@')[0] || 'AG'

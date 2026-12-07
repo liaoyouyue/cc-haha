@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
+import { useMemo, useState, type CSSProperties } from 'react'
 import { useTranslation, type TranslationKey } from '../../i18n'
 import type {
   TeamMember,
@@ -7,23 +7,18 @@ import type {
   TeamWorkbenchTask,
 } from '../../types/team'
 import { MEMBER_AVATARS, memberAccentColor } from './agentTeamsAvatars'
-import { sessionsApi } from '../../api/sessions'
-import { deriveSessionUsageMetrics, formatCompactTokens } from '../../lib/sessionUsageMetrics'
 import {
   currentTaskForMember,
   getMemberAvatarKey,
   getMemberWorkState,
   getWorkbenchTaskState,
   inferTaskOwner,
-  latestMemberMessage,
   layoutWorkbenchTasks,
   parseWorkbenchMessageBody,
   resolveMemberModel,
   resolveTeamMemberIdentity,
   stalledTaskOwnerState,
-  taskElapsedLabel,
   taskOwnedByMember,
-  workbenchAttention,
   type MemberWorkState,
   type PositionedWorkbenchTask,
   type StalledTaskOwnerState,
@@ -39,8 +34,6 @@ export type AgentTeamsCanvasProps = {
   activeMessageId: string | null
   focusedTaskId?: string | null
   selectedMemberId?: string | null
-  /** taskId -> ISO start time of the latest in_progress anchor. */
-  taskStartTimes?: Map<string, string>
   onSelectMember: (member: TeamMember, isLead: boolean) => void
   onSelectTask: (task: TeamWorkbenchTask) => void
 }
@@ -53,9 +46,8 @@ type MemberPosition = {
   centerX: number
   accent: string
   workState: MemberWorkState
- currentTask?: TeamWorkbenchTask
- archived: boolean
- completed: number
+  currentTask?: TeamWorkbenchTask
+  completed: number
   total: number
   percent: number
   inbox: number
@@ -82,19 +74,15 @@ type FlightRoute = {
 }
 
 const CANVAS_MIN_WIDTH = 1280
-const MIN_ZOOM = 0.2
-const MAX_ZOOM = 4
-const ZOOM_STEP = 1.15
-const MEMBER_USAGE_POLL_MS = 3000
 const FORMATION_TITLE_X = 14
 const FORMATION_TITLE_Y = 12
-const TASKS_TITLE_Y = 412
+const TASKS_TITLE_Y = 388
 const LEAD_TOP = 20
 const LEAD_FOOT = 150
 const LEAD_BUS_Y = 196
 const MEMBER_TOP = 222
 const MEMBER_FOOT = 352
-const PEER_BUS_Y = 396
+const PEER_BUS_Y = 372
 const MEMBER_PITCH = 200
 const MEMBER_SLOT_WIDTH = 176
 const TASK_WIDTH = 200
@@ -131,19 +119,6 @@ function memberStatusColor(state: MemberWorkState): string {
   if (state === 'working') return 'var(--color-text-primary)'
   if (state === 'exited' || state === 'stopped') return 'var(--color-text-tertiary)'
   return 'var(--color-text-secondary)'
-}
-
-function readableMemberOutput(
-  message: TeamWorkbenchMessage | undefined,
-  t: TranslationFn,
-): string | undefined {
-  if (!message) return undefined
-  const body = parseWorkbenchMessageBody(message)
-  if (body.kind === 'text') return body.text
-  if (body.kind === 'assignment') {
-    return body.subject ?? (body.taskId ? `#${body.taskId}` : undefined)
-  }
-  return t(`agentTeams.communication.lifecycle.${body.type}` as TranslationKey)
 }
 
 function memberDotColor(state: MemberWorkState): string {
@@ -190,7 +165,7 @@ function memberTaskChipStyle(task: TeamWorkbenchTask, next: boolean, accent: str
   if (task.status === 'completed') {
     return { borderColor: 'var(--color-border)', backgroundColor: 'var(--color-success-container)', color: 'var(--color-on-success-container)' }
   }
-  return { borderColor: accent, backgroundColor: 'var(--color-surface-container-lowest)', color: 'var(--color-text-primary)' }
+  return { borderColor: accent, backgroundColor: 'var(--color-surface-container)', color: 'var(--color-text-primary)' }
 }
 
 function leadStatusLabel(snapshot: TeamWorkbenchSnapshot, t: TranslationFn): string {
@@ -215,7 +190,7 @@ function taskStateColors(state: WorkbenchTaskState, accent: string) {
   }
   if (state === 'running') {
     return {
-      background: 'var(--color-surface-container-lowest)',
+      background: 'var(--color-surface-container)',
       border: accent,
       // Running is the app-wide "in progress" tone, never the brand.
       pillBackground: 'var(--color-info-container)',
@@ -226,7 +201,7 @@ function taskStateColors(state: WorkbenchTaskState, accent: string) {
   }
   if (state === 'open') {
     return {
-      background: 'var(--color-surface-container-lowest)',
+      background: 'var(--color-surface-container)',
       border: 'var(--color-outline)',
       pillBackground: 'var(--color-surface-container-high)',
       pillForeground: 'var(--color-text-secondary)',
@@ -298,9 +273,7 @@ function taskBelongsToMember(
   member: TeamMember,
   snapshot: TeamWorkbenchSnapshot,
 ): boolean {
-  if (taskOwnedByMember(task, member)) return true
-  const attribution = inferTaskOwner(task, snapshot)
-  return Boolean(attribution && memberMatches(member, attribution.identity))
+  return taskOwnedByMember(task, member, snapshot)
 }
 
 function memberInboxCount(member: TeamMember, messages: TeamWorkbenchMessage[]): number {
@@ -520,8 +493,6 @@ function MemberNode({
   waitingDependency,
   leadStatus,
   leadModel,
-  tokenLabel,
-  latestOutput,
   onSelect,
   t,
 }: {
@@ -531,8 +502,6 @@ function MemberNode({
   waitingDependency?: string
   leadStatus?: string
   leadModel?: string
-  tokenLabel?: string
-  latestOutput?: string
   onSelect: () => void
   t: TranslationFn
 }) {
@@ -580,7 +549,7 @@ function MemberNode({
           alt=""
           draggable={false}
           src={MEMBER_AVATARS[getMemberAvatarKey(member, isLead)]}
-          className={`agent-teams-character h-full w-full object-contain drop-shadow-md ${characterClass}`}
+          className={`agent-teams-character h-full w-full object-contain ${characterClass}`}
         />
         <span
           aria-hidden="true"
@@ -604,7 +573,7 @@ function MemberNode({
       </span>
 
       <span
-        className="mt-0.5 flex max-w-[168px] items-center gap-1.5 overflow-hidden rounded-[var(--radius-lg)] border bg-[var(--color-surface-container-lowest)] px-2.5 py-1 shadow-[var(--shadow-card)]"
+        className={`v6c-glass-card mt-0.5 flex max-w-[168px] items-center gap-1.5 overflow-hidden rounded-[var(--radius-lg)] border px-2.5 py-1${!selected && state === 'working' ? ' v6c-ring-running' : !selected && state === 'retrying' ? ' v6c-ring-waiting' : !selected && state === 'error' ? ' v6c-ring-error' : ''}`}
         style={{ borderColor: selected ? 'var(--color-brand)' : 'var(--color-border)' }}
       >
         <span className="truncate font-mono text-[11px] font-medium text-[var(--color-text-primary)]">
@@ -612,16 +581,16 @@ function MemberNode({
         </span>
         {model ? (
           <span
-            className="max-w-[54px] shrink-0 truncate rounded-full border border-[var(--color-border)] px-1.5 py-px text-[11px] font-semibold text-[var(--color-text-tertiary)]"
-            title={model.effort? `${model.full} · effort ${model.effort}` : model.full}
+            className="max-w-[54px] shrink-0 truncate rounded-[var(--radius-sm)] border border-[var(--color-border)] px-1.5 py-px text-[11px] font-semibold text-[var(--color-text-tertiary)]"
+            title={model.full}
             data-testid={`agent-teams-canvas-member-model-${member.agentId}`}
             data-model-inherited={model.inherited ? 'true' : 'false'}
           >
- {model.effort ? `${model.label}·${model.effort[0]}` : model.label}
+            {model.label}
           </span>
         ) : null}
         {isLead ? (
-          <span className="shrink-0 rounded-full bg-[var(--color-surface-container)] px-1.5 py-px text-[11px] font-medium text-[var(--color-text-secondary)]">
+          <span className="shrink-0 rounded-[var(--radius-sm)] bg-[var(--color-surface-container)] px-1.5 py-px text-[11px] font-medium text-[var(--color-text-secondary)]">
             {t('agentTeams.leader')}
           </span>
         ) : null}
@@ -650,53 +619,11 @@ function MemberNode({
         ) : null}
       </span>
 
-      {!isLead && tokenLabel ? (
-        <span className="mt-0.5 font-mono text-[11px] font-medium text-[var(--color-text-tertiary)]">
-          {tokenLabel}
-        </span>
-      ) : null}
-
       {!isLead ? (
         <>
           <span className="mt-1.5 block h-1 w-[150px] overflow-hidden rounded-full bg-[var(--color-surface-container-high)]">
             <span className="block h-full rounded-full" style={{ width: `${position.percent}%`, backgroundColor: accent }} />
           </span>
-        {member.lastError && !member.autoRetry ? (
-          <span
-            className="mt-1.5 block max-w-[168px] truncate rounded bg-[var(--color-danger-container)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-danger)]"
-            data-testid={`agent-teams-canvas-error-${member.agentId}`}
-            title={member.lastError}
-          >
-            {t('agentTeams.member.errorLabel')} {member.lastError}
-          </span>
-        ) : null}
-        {member.autoRetry ? (
-          <span
-            className="mt-1.5 block max-w-[168px] truncate rounded bg-[var(--color-warning-container)] px-1.5 py-0.5 text-[10px] font-medium text-[var(--color-warning)]"
-            data-testid={`agent-teams-canvas-retry-${member.agentId}`}
-            title={member.lastError ?? undefined}
-          >
-            {t('agentTeams.member.retryingLabel', { attempt: member.autoRetry.attempt, max: member.autoRetry.max })}
-          </span>
-        ) : null}
-      {position.currentTask ? (
-        <span
-          className="mt-1 block max-w-[168px] truncate text-[11px] font-medium text-[var(--color-text-secondary)]"
-          data-testid={`agent-teams-canvas-doing-${member.agentId}`}
-          title={position.currentTask.subject}
-        >
-          {t(position.archived ? 'agentTeams.member.lastDoingLabel' : 'agentTeams.member.doingLabel')} {position.currentTask.subject}
-        </span>
-      ) : null}
-      {latestOutput ? (
-        <span
-          className="mt-0.5 block max-w-[168px] truncate text-[11px] text-[var(--color-text-tertiary)]"
-          data-testid={`agent-teams-canvas-output-${member.agentId}`}
-          title={latestOutput}
-        >
-          {t('agentTeams.member.outputLabel')} {latestOutput}
-        </span>
-      ) : null}
           <span className="mt-1.5 flex max-w-[172px] items-center justify-center gap-1 overflow-hidden">
             {[...position.recentTasks, ...(position.nextTask ? [position.nextTask] : [])].map(task => {
               const next = task === position.nextTask
@@ -707,7 +634,7 @@ function MemberNode({
                   data-task-status={task.status}
                   data-task-next={next ? 'true' : undefined}
                   title={task.subject}
-                  className="rounded-full border px-1.5 py-px font-mono text-[11px] font-medium"
+                  className="rounded-[var(--radius-sm)] border px-1.5 py-px font-mono text-[11px] font-medium"
                   style={memberTaskChipStyle(task, next, accent)}
                 >
                   #{task.id}
@@ -726,7 +653,6 @@ function TaskCard({
   snapshot,
   members,
   focused,
-  taskStartTimes,
   dimmed,
   justUnlocked,
   onHover,
@@ -737,7 +663,6 @@ function TaskCard({
   t,
 }: {
   positioned: PositionedWorkbenchTask
-  taskStartTimes?: Map<string, string>
   snapshot: TeamWorkbenchSnapshot
   members: TeamMember[]
   focused: boolean
@@ -758,11 +683,8 @@ function TaskCard({
   // retry: say so instead of animating work nobody is doing.
   const stalled = owner ? stalledTaskOwnerState(task, snapshot) : undefined
   const stall = stalled ? stalledColors(stalled) : undefined
-  const unfinishedAtEnd = Boolean(snapshot.deletedAt) && task.status !== 'completed'
   const progress = taskProgress(task)
   const dependencies = task.blockedBy.map(id => `#${id}`).join(' ')
-  const startedAt = taskStartTimes?.get(task.id) ?? ''
-  const nowMs = Date.now()
   const ownerLabel = owner
     ? owner.inferred
       ? t('agentTeams.task.inferredOwner', { name: owner.name })
@@ -773,6 +695,16 @@ function TaskCard({
         ? t('agentTeams.task.runningNoOwner')
         : t('agentTeams.task.unclaimed')
 
+  const ringClass = justUnlocked
+    ? 'v6c-ring-success'
+    : stalled === 'error'
+      ? 'v6c-ring-error'
+      : stalled === 'retrying'
+        ? 'v6c-ring-waiting'
+        : state === 'running' && !stalled
+          ? 'v6c-ring-running'
+          : ''
+
   return (
     <button
       type="button"
@@ -781,38 +713,35 @@ function TaskCard({
       data-depth={depth}
       data-chain-active={focused ? 'true' : 'false'}
       data-stalled={stalled}
-      aria-label={`${task.subject}, ${unfinishedAtEnd ? t('agentTeams.task.unfinishedAtEnd') : stalled && owner ? memberStateLabel(stalled, owner.member, t) : taskStateLabel(state, t)}`}
+      aria-label={`${task.subject}, ${stalled && owner ? memberStateLabel(stalled, owner.member, t) : taskStateLabel(state, t)}`}
       onClick={onSelect}
       onMouseEnter={onHover}
       onMouseLeave={onHoverEnd}
       onFocus={onFocus}
       onBlur={onBlur}
-      className={`agent-teams-task absolute z-[var(--z-sticky)] flex h-[92px] w-[200px] cursor-pointer flex-col gap-[5px] rounded-[var(--radius-md)] border p-[9px_10px] text-left shadow-none outline-none transition-[opacity,border-color,box-shadow,transform] hover:-translate-y-px hover:border-[var(--color-border-strong)] hover:shadow-[var(--shadow-card)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-background)] active:translate-y-0 ${justUnlocked ? 'agent-teams-unlocked' : ''}`}
+      className={`agent-teams-task v6c-glass-card absolute z-[var(--z-sticky)] flex h-[92px] w-[200px] cursor-pointer flex-col gap-[5px] rounded-[var(--radius-lg)] border p-[9px_10px] text-left outline-none transition-[opacity,border-color,box-shadow,transform] hover:-translate-y-px hover:border-[var(--color-border-strong)] focus-visible:ring-2 focus-visible:ring-[var(--color-border-focus)] focus-visible:ring-offset-2 focus-visible:ring-offset-[var(--color-background)] active:translate-y-0 ${ringClass} ${justUnlocked ? 'agent-teams-unlocked' : ''}`}
       style={{
         left: x,
         top: y,
-        backgroundColor: colors.background,
-        borderColor: justUnlocked ? 'var(--color-success)' : stall?.border ?? colors.border,
+        borderColor: ringClass ? 'transparent' : stall?.border ?? colors.border,
         opacity: dimmed ? 0.34 : state === 'blocked' ? 0.72 : 1,
       }}
     >
       <span className="flex items-center justify-between gap-1.5">
-        <span data-task-id={task.id} className="shrink-0 font-mono text-[13px] text-[var(--color-text-secondary)]">
+        <span data-task-id={task.id} className="shrink-0 font-mono text-[11px] font-medium text-[var(--color-text-tertiary)]">
           #{task.id}
         </span>
         <span
-          className="shrink-0 rounded-full border px-1.5 py-px text-[11px] font-semibold"
+          className="shrink-0 rounded-[var(--radius-sm)] border px-1.5 py-px text-[11px] font-semibold"
           style={{
             backgroundColor: justUnlocked ? 'var(--color-success-container)' : stall?.background ?? colors.pillBackground,
             borderColor: justUnlocked ? 'var(--color-success)' : stall?.border ?? colors.border,
             color: justUnlocked ? 'var(--color-on-success-container)' : stall?.foreground ?? colors.pillForeground,
           }}
         >
-          {unfinishedAtEnd
-            ? t('agentTeams.task.unfinishedAtEnd')
-            : justUnlocked
-              ? t('agentTeams.task.unlocked')
-              : stalled && owner
+          {justUnlocked
+            ? t('agentTeams.task.unlocked')
+            : stalled && owner
               ? memberStateLabel(stalled, owner.member, t)
               : taskStateLabel(state, t)}
         </span>
@@ -831,14 +760,6 @@ function TaskCard({
         <span className="min-w-0 flex-1 truncate font-mono text-[11px] font-medium text-[var(--color-text-secondary)]" title={owner?.inferred ? t('agentTeams.task.reconstructedOwner') : undefined}>
           {ownerLabel}
         </span>
-        {startedAt ? (
-          <span
-            className="shrink-0 whitespace-nowrap rounded bg-[var(--color-surface-container-high)] px-1 font-mono text-[10px] font-medium text-[var(--color-text-secondary)]"
-            title={t('agentTeams.task.elapsedTitle')}
-          >
-            {taskElapsedLabel(startedAt, nowMs)}
-          </span>
-        ) : null}
         <span className="shrink-0 whitespace-nowrap font-mono text-[11px] text-[var(--color-text-tertiary)]">
           {dependencies
             ? state === 'blocked'
@@ -856,7 +777,7 @@ function TaskCard({
             : 'var(--color-surface-container-high)',
         }}
       >
-        {(stalled || unfinishedAtEnd) && progress === null ? null : progress === null ? (
+        {stalled && progress === null ? null : progress === null ? (
           <span
             data-progress="indeterminate"
             className="agent-teams-task-running-fill block h-full rounded-full"
@@ -883,91 +804,12 @@ export function AgentTeamsCanvas({
   activeMessageId,
   focusedTaskId: externallyFocusedTaskId,
   selectedMemberId,
-  taskStartTimes,
   onSelectMember,
   onSelectTask,
 }: AgentTeamsCanvasProps) {
   const t = useTranslation()
   const [hoveredTaskId, setHoveredTaskId] = useState<string | null>(null)
   const [keyboardFocusedTaskId, setKeyboardFocusedTaskId] = useState<string | null>(null)
-  const viewportRef = useRef<HTMLDivElement>(null)
-  const dragRef = useRef<{ startX: number; startY: number; origX: number; origY: number } | null>(null)
-  const [view, setView] = useState({ zoom: 1, x: 0, y: 0 })
-  const [dragging, setDragging] = useState(false)
-
-  const handleWheel = (event: React.WheelEvent) => {
-    const rect = viewportRef.current?.getBoundingClientRect()
-    if (!rect) return
-    const mx = event.clientX - rect.left
-    const my = event.clientY - rect.top
-    const factor = event.deltaY < 0 ? ZOOM_STEP : 1 / ZOOM_STEP
-    setView(previous => {
-      const zoom = Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, previous.zoom * factor))
-      const ratio = zoom / previous.zoom
-      return {
-        zoom,
-        x: mx - (mx - previous.x) * ratio,
-        y: my - (my - previous.y) * ratio,
-      }
-    })
-  }
-
-  const handleMouseDown = (event: React.MouseEvent) => {
-    const target = event.target as HTMLElement
-    if (target.closest('button')) return
-    event.preventDefault()
-    dragRef.current = { startX: event.clientX, startY: event.clientY, origX: view.x, origY: view.y }
-    setDragging(true)
-  }
-
-  const handleMouseMove = (event: React.MouseEvent) => {
-    if (!dragRef.current || !dragging) return
-    // Resolve the delta before the updater runs: React may invoke the updater
-    // after endDrag has already cleared the ref, and reading the ref inside a
-    // lazy updater throws "Cannot read properties of null".
-    const drag = dragRef.current
-    setView(previous => ({
-      ...previous,
-      x: drag.origX + (event.clientX - drag.startX),
-      y: drag.origY + (event.clientY - drag.startY),
-    }))
-  }
-
-  const endDrag = () => {
-    dragRef.current = null
-    setDragging(false)
-  }
-
-  const [memberUsageTokens, setMemberUsageTokens] = useState<Record<string, number>>({})
-
-  useEffect(() => {
-    const targets = snapshot.team.members
-      .filter((member): member is TeamMember & { sessionId: string } => Boolean(member.sessionId))
-      .map(member => ({ agentId: member.agentId, sessionId: member.sessionId }))
-    if (targets.length === 0) return
-    let cancelled = false
-    const poll = async () => {
-      const next: Record<string, number> = {}
-      await Promise.all(targets.map(async ({ agentId, sessionId }) => {
-        try {
-          const response = await sessionsApi.getSessionUsage(sessionId)
-          if (response.usage) {
-            next[agentId] = deriveSessionUsageMetrics(response.usage).totalTokens
-          }
-        } catch {
-          // Transient failure — keep the last known value.
-        }
-      }))
-      if (!cancelled) setMemberUsageTokens(next)
-    }
-    void poll()
-    const timer = setInterval(poll, MEMBER_USAGE_POLL_MS)
-    return () => {
-      cancelled = true
-      clearInterval(timer)
-    }
-  }, [snapshot.team.members])
-  const attentionItems = useMemo(() => workbenchAttention(snapshot), [snapshot])
   const uniqueMembers = useMemo(
     () => Array.from(new Map(snapshot.team.members.map(member => [member.agentId, member])).values()),
     [snapshot.team.members],
@@ -1003,9 +845,8 @@ export function AgentTeamsCanvas({
         centerX,
         accent: memberAccentColor(member.color, index),
         workState: workState(member, snapshot, isLead, leadIsStreaming),
- currentTask,
- archived: Boolean(snapshot.deletedAt),
- completed,
+        currentTask,
+        completed,
         total: ownedTasks.length,
         percent: ownedTasks.length === 0 ? 0 : Math.round((completed / ownedTasks.length) * 100),
         inbox: memberInboxCount(member, snapshot.messages),
@@ -1079,49 +920,13 @@ export function AgentTeamsCanvas({
   return (
     <div
       data-testid="agent-teams-canvas-viewport"
-      ref={viewportRef}
-      onWheel={handleWheel}
-      onMouseDown={handleMouseDown}
-      onMouseMove={handleMouseMove}
-      onMouseUp={endDrag}
-      onMouseLeave={endDrag}
-      className="h-full min-h-0 min-w-0 overflow-hidden bg-[var(--color-background)] text-[var(--color-text-primary)]"
-      style={{ cursor: dragging ? 'grabbing' : 'grab' }}
+      className="surface-grain scrollbar-autohide h-full min-h-0 min-w-0 overflow-auto bg-[var(--color-background)] text-[var(--color-text-primary)]"
     >
       <div
         data-testid="agent-teams-canvas"
         className="relative"
-        style={{
-          width: layout.width,
-          minWidth: naturalWidth,
-          height: layout.height,
-          transformOrigin: '0 0',
-          transform: `translate(${view.x}px, ${view.y}px) scale(${view.zoom})`,
-        }}
+        style={{ width: layout.width, minWidth: naturalWidth, height: layout.height }}
       >
-        {attentionItems.length > 0 ? (
-          <div
-            data-testid="agent-teams-attention"
-            className="absolute z-[var(--z-raised)] flex w-[228px] flex-col gap-1 rounded-[var(--radius-md)] border border-[var(--color-border)] bg-[var(--color-surface-container-lowest)] p-2"
-            style={{ left: 14, top: 30 }}
-          >
-            <span className="text-[11px] font-semibold text-[var(--color-text-tertiary)]">
-              {t('agentTeams.attention.title', { count: attentionItems.length })}
-            </span>
-            {attentionItems.slice(0, 3).map(item => (
-              <span key={`${item.kind}-${item.id}`} className="flex min-w-0 flex-col">
-                <span className="truncate text-[11px] font-medium text-[var(--color-text-primary)]" title={item.title}>
-                  {item.title}
-                </span>
-                {item.detail ? (
-                  <span className="truncate text-[11px] text-[var(--color-text-tertiary)]" title={item.detail}>
-                    {item.detail}
-                  </span>
-                ) : null}
-              </span>
-            ))}
-          </div>
-        ) : null}
         <div
           data-testid="agent-teams-formation-layer"
           role="group"
@@ -1216,6 +1021,7 @@ export function AgentTeamsCanvas({
             const from = layout.byId.get(dependencyId)
             if (!from) return null
             const satisfied = from.task.status === 'completed'
+            const flowing = !snapshot.deletedAt && satisfied && to.task.status !== 'completed'
             const justCompleted = satisfied && previousTasksById.get(dependencyId)?.status !== 'completed'
             const fresh = justCompleted || justUnlockedIds.has(to.task.id)
             const owner = taskOwnerVisual(from.task, snapshot, uniqueMembers, from.depth)
@@ -1233,7 +1039,7 @@ export function AgentTeamsCanvas({
                   strokeWidth={fresh ? 3 : focusedChain && related ? 2.5 : 2}
                   strokeDasharray="7 7"
                   opacity={related ? (satisfied ? 0.95 : 0.8) : 0.2}
-                  className={`${satisfied ? 'agent-teams-flow' : ''} ${fresh ? 'agent-teams-unlocked' : ''}`}
+                  className={`${flowing ? 'agent-teams-flow' : ''} ${fresh ? 'agent-teams-unlocked' : ''}`}
                 />
                 <circle
                   cx={to.x - 4}
@@ -1309,7 +1115,7 @@ export function AgentTeamsCanvas({
               <span className="truncate text-[11px] font-semibold text-[var(--color-text-secondary)]">
                 {title}
               </span>
-              <span className="shrink-0 font-mono text-[11px] font-medium text-[var(--color-text-tertiary)]">
+              <span className="shrink-0 font-mono text-[11px] font-medium tabular-nums text-[var(--color-text-tertiary)]">
                 {completed}/{lane.count}
               </span>
             </div>
@@ -1324,10 +1130,6 @@ export function AgentTeamsCanvas({
               getWorkbenchTaskState(task, new Map(snapshot.tasks.map(entry => [entry.id, entry]))) === 'blocked'
             ))
           const waitingDependency = blockedTask?.blockedBy.find(id => snapshot.tasks.find(task => task.id === id)?.status !== 'completed')
-          const usageTokens = memberUsageTokens[position.member.agentId]
-          const tokenLabel = !position.isLead && usageTokens !== undefined
-            ? `${formatCompactTokens(usageTokens)} tok`
-            : undefined
           return (
             <MemberNode
               key={position.member.agentId}
@@ -1337,8 +1139,6 @@ export function AgentTeamsCanvas({
               waitingDependency={waitingDependency}
               leadStatus={position.isLead ? leadStatusLabel(snapshot, t) : undefined}
               leadModel={leadModel}
-              tokenLabel={tokenLabel}
-              latestOutput={readableMemberOutput(latestMemberMessage(snapshot, position.member), t)}
               onSelect={() => onSelectMember(position.member, position.isLead)}
               t={t}
             />
@@ -1351,7 +1151,6 @@ export function AgentTeamsCanvas({
             positioned={positioned}
             snapshot={snapshot}
             members={uniqueMembers}
-        taskStartTimes={taskStartTimes}
             focused={Boolean(focusedChain?.has(positioned.task.id))}
             dimmed={Boolean(focusedChain && !focusedChain.has(positioned.task.id))}
             justUnlocked={justUnlockedIds.has(positioned.task.id)}
@@ -1370,7 +1169,7 @@ export function AgentTeamsCanvas({
             aria-hidden="true"
             data-testid="agent-teams-active-flight"
             data-flight-channel={route.channel}
-            className="agent-teams-flight pointer-events-none absolute z-[var(--z-nav)] flex items-center gap-1.5 whitespace-nowrap rounded-full border-[1.5px] bg-[var(--color-surface-container-lowest)] px-2 py-1 shadow-[var(--shadow-card)]"
+            className="agent-teams-flight v6c-glass-card pointer-events-none absolute z-[var(--z-nav)] flex items-center gap-1.5 whitespace-nowrap rounded-[var(--radius-control)] border-[1.5px] px-2 py-1"
             style={{
               borderColor: route.color,
               color: route.color,
