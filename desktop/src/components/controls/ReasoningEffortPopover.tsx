@@ -177,7 +177,9 @@ export function ReasoningEffortPopover<T extends string = ReasoningEffortLevel>(
             moveBy(1)
           } else if (event.key === 'Home') {
             event.preventDefault()
-            const firstValue = options[0]
+            // 'auto' is a synthetic settings-layer value, not a wire level:
+            // Home jumps to the first real effort level, not the synthetic one.
+            const firstValue = options.find(option => option !== 'auto') ?? options[0]
             if (firstValue && firstValue !== value) onChange(firstValue)
           } else if (event.key === 'End') {
             event.preventDefault()

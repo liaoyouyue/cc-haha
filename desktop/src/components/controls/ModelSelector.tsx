@@ -106,6 +106,8 @@ type Props = {
    * several runtimes and must not copy its provider and model onto them.
    */
   onEffortChange?: (level: SelectableEffortLevel) => void
+  /** Include Antigravity ACP models alongside other providers when unlocked (e.g. Theme DIY Studio). */
+  includeAntigravity?: boolean
   /**
    * Choices listed above the providers that are not provider-backed, e.g. an
    * Agent following its session. Their selections keep the given providerId.
@@ -444,6 +446,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   onEffortChange,
   leadingChoices,
   savedProvidersOnly = false,
+  includeAntigravity = false,
   disabled = false,
   compact = false,
   fluid = false,
@@ -723,7 +726,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
   ].filter(Boolean).join(' · '), [t])
 
   const isAntigravityLocked = lockedProviderId === ANTIGRAVITY_ACP_PROVIDER_ID ||
-    (runtimeKey !== undefined && runtimeKey !== DRAFT_RUNTIME_SELECTION_KEY && runtimeSelection?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID)
+    (!includeAntigravity && runtimeKey !== undefined && runtimeKey !== DRAFT_RUNTIME_SELECTION_KEY && runtimeSelection?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID)
   // Side chats lock both provider and effort. Antigravity locks only the engine
   // so users can freely change Antigravity models and Thinking Level mid-session.
   const effortLocked = lockedProviderId !== undefined && !isAntigravityLocked
@@ -743,7 +746,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       if (isAntigravityLocked && runtimeChoices === undefined) {
         return [...(leadingChoices ?? []), antigravityChoice]
       }
-      return [...(leadingChoices ?? []), ...(runtimeChoices ?? buildProviderChoices(
+      return [...(leadingChoices ?? []), ...(includeAntigravity && runtimeChoices === undefined && !savedProvidersOnly ? [antigravityChoice] : []), ...(runtimeChoices ?? buildProviderChoices(
         savedProvidersOnly
           ? providers.filter((provider) => (provider.runtimeKind ?? 'anthropic_compatible') === 'anthropic_compatible')
           : providers,
@@ -783,6 +786,8 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       grokOAuthStatus,
       openAIOAuthStatus,
       deepSeekOAuthStatus,
+      includeAntigravity,
+      savedProvidersOnly,
     ],
   )
   const normalizedSearchQuery = searchQuery.trim().toLocaleLowerCase()
@@ -921,22 +926,6 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
       id: activeRuntimeSelection.modelId,
     }
     : null
-
-  const needsProviderConfiguration = isRuntimeScoped && !activeRuntimeSelection && providerChoices.length === 0
-  const buttonModelLabel = isRuntimeScoped
-    ? selectedRuntimeModel?.name
-      ?? (needsProviderConfiguration ? t('model.configureProvider') : t('model.selectModel'))
-    : selectedModel?.name ?? t('model.selectModel')
-  const buttonProviderLabel = isRuntimeScoped
-    ? selectedProviderChoice?.providerName ?? null
-    : null
-  const selectedRuntimeProvider = activeRuntimeSelection?.providerId
-    ? providers.find((provider) => provider.id === activeRuntimeSelection.providerId) ?? null
-    : null
-  const runtimeEffortSuppressedByProvider =
-    selectedRuntimeProvider?.disableExperimentalBetas === true &&
-    (selectedRuntimeProvider.apiFormat ?? 'anthropic') === 'anthropic' &&
-    !isOpenAIReasoningModel(selectedRuntimeModel?.id ?? '')
 
   const antigravityOrchestratorModels = useMemo(() => {
     const sourceModels = selectedProviderChoice?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID
@@ -1201,7 +1190,7 @@ export const ModelSelector = forwardRef<ModelSelectorHandle, Props>(function Mod
     }
   }
 
-  const handleRuntimeEffortSelect = (level: SelectableEffortLevel, options?: { closeDropdown?: boolean }) => {
+  const handleRuntimeEffortSelect = (level: SelectableEffortLevel) => {
     if (!activeRuntimeSelection || effortLocked) return
     if (onEffortChange) {
       onEffortChange(level)

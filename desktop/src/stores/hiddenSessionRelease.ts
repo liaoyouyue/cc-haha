@@ -8,7 +8,6 @@ import {
   isTeamPlanTerminal,
   isTeamRunning,
 } from '../lib/teamRunning'
-import { useCustomThemeStore } from './customThemeStore'
 import { useTabStore, type Tab } from './tabStore'
 import { useTeamPlanStore } from './teamPlanStore'
 import { useTeamStore } from './teamStore'

@@ -237,7 +237,6 @@ export function useCapabilityMenu(options: {
   const [agentTeamsNoticeOpen, setAgentTeamsNoticeOpen] = useState(false)
   const browserUseConfig = useBrowserUseStore(state => state.config)
   const browserUseLoaded = useBrowserUseStore(state => state.loaded)
-  const agentTeamsEnabled = useSettingsStore(state => state.agentTeamsEnabled)
   const installingSkillIds = useMarketStore(state => state.installingIds)
   const agentTeamArmed = armed && agentTeamAvailable && !lean
 

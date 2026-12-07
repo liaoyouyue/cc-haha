@@ -2373,7 +2373,7 @@ describe('controlled runtime pickers outside the composer', () => {
     await clickByRole(/High/)
     const effortPopover = screen.getByTestId('reasoning-effort-popover')
     const stops = within(effortPopover).getAllByTestId('reasoning-effort-stop')
-    expect(stops.map((el) => el.textContent)).toEqual(['Low', 'Medium', 'High', 'X-High'])
+    expect(stops.map((el) => el.textContent)).toEqual(['Auto', 'Low', 'Medium', 'High', 'X-High'])
     fireEvent.keyDown(within(effortPopover).getByRole('slider'), { key: 'End' })
     expect(onRuntimeSelectionChange).toHaveBeenLastCalledWith({
       providerId: 'antigravity-acp',
@@ -2476,7 +2476,7 @@ describe('controlled runtime pickers outside the composer', () => {
     await clickByRole(/X-High/)
     let effortPopover = within(screen.getByTestId('reasoning-effort-popover'))
     expect(effortPopover.getAllByTestId('reasoning-effort-stop').map((el) => el.textContent)).toEqual([
-      'Low', 'Medium', 'High', 'X-High',
+      'Auto', 'Low', 'Medium', 'High', 'X-High',
     ])
 
     // Switching from Neon (xhigh) to Carbon (3 levels) clamps effort to Carbon's default (high)
@@ -2495,7 +2495,7 @@ describe('controlled runtime pickers outside the composer', () => {
     await clickByRole(/High/)
     effortPopover = within(screen.getByTestId('reasoning-effort-popover'))
     expect(effortPopover.getAllByTestId('reasoning-effort-stop').map((el) => el.textContent)).toEqual([
-      'Low', 'Medium', 'High',
+      'Auto', 'Low', 'Medium', 'High',
     ])
 
     // Switching to Orchestrator (supportedReasoningEfforts: []) clears effortLevel and hides the effort control
