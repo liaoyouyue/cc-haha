@@ -200,6 +200,7 @@ function buildSavedProvider(input: ImportProviderInput): SavedProvider {
     models: normalizeModelMapping(input.models),
     ...(input.model1mSupport !== undefined && { model1mSupport: input.model1mSupport }),
     ...(input.autoCompactWindow !== undefined && { autoCompactWindow: input.autoCompactWindow }),
+    ...(input.autoCompactPercent !== undefined && { autoCompactPercent: input.autoCompactPercent }),
     ...(input.modelContextWindows !== undefined && { modelContextWindows: input.modelContextWindows }),
     ...(input.modelMaxOutputTokens !== undefined && { modelMaxOutputTokens: input.modelMaxOutputTokens }),
     toolSearchEnabled: input.toolSearchEnabled ?? false,
@@ -298,7 +299,8 @@ export class ProviderService {
 
     const tmpFile = `${filePath}.tmp.${process.pid}.${crypto.randomUUID()}`
     try {
-      await fs.writeFile(tmpFile, JSON.stringify(index, null, 2) + '\n', 'utf-8')
+      await fs.writeFile(tmpFile, JSON.stringify(index, null, 2) + '\n', { encoding: 'utf-8', mode: 0o600 })
+      await fs.chmod(tmpFile, 0o600).catch(() => {})
       await fs.rename(tmpFile, filePath)
     } catch (err) {
       await fs.unlink(tmpFile).catch(() => {})
@@ -571,6 +573,7 @@ export class ProviderService {
         ...(input.models !== undefined && { models: normalizeModelMapping(input.models) }),
         ...(input.model1mSupport !== undefined && input.model1mSupport !== null && { model1mSupport: input.model1mSupport }),
         ...(typeof input.autoCompactWindow === 'number' && { autoCompactWindow: input.autoCompactWindow }),
+        ...(typeof input.autoCompactPercent === 'number' && { autoCompactPercent: input.autoCompactPercent }),
         ...(input.modelContextWindows !== undefined && input.modelContextWindows !== null && { modelContextWindows: input.modelContextWindows }),
         ...(input.modelMaxOutputTokens !== undefined && input.modelMaxOutputTokens !== null && { modelMaxOutputTokens: input.modelMaxOutputTokens }),
         ...(input.toolSearchEnabled !== undefined && { toolSearchEnabled: input.toolSearchEnabled }),
@@ -590,6 +593,9 @@ export class ProviderService {
       }
       if (input.autoCompactWindow === null) {
         delete updated.autoCompactWindow
+      }
+      if (input.autoCompactPercent === null) {
+        delete updated.autoCompactPercent
       }
       if (input.modelContextWindows === null) {
         delete updated.modelContextWindows

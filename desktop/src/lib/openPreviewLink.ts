@@ -2,7 +2,7 @@ import { handlePreviewLink, isAbsoluteLocalPath, isRootedLocalPath } from './han
 import { getServerBaseUrl } from './desktopRuntime'
 import { getDesktopHost } from './desktopHost'
 import { isWithinWorkDir } from './assistantOutputTargets'
-import { isWorkspaceDocumentFile, isWorkspaceImageFile } from './fileCapabilities'
+import { isWorkspaceAudioFile, isWorkspaceDocumentFile, isWorkspaceImageFile, isWorkspaceVideoFile } from './fileCapabilities'
 import { useWorkspaceContentStore } from '../stores/workspaceContentStore'
 import { useSessionStore } from '../stores/sessionStore'
 import { useOpenTargetStore } from '../stores/openTargetStore'
@@ -103,7 +103,11 @@ export function openPreviewLink(href: PreviewLinkTarget, sessionId: string): boo
         })
       }
       const route = () => {
-        const needsWorkspaceReachabilityCheck = isWorkspaceDocumentFile(path) || isWorkspaceImageFile(path)
+        const needsWorkspaceReachabilityCheck =
+          isWorkspaceDocumentFile(path)
+          || isWorkspaceImageFile(path)
+          || isWorkspaceVideoFile(path)
+          || isWorkspaceAudioFile(path)
         if (!needsWorkspaceReachabilityCheck || documentReachableInWorkspace(path, currentWorkDir())) {
           openInWorkspace()
           return

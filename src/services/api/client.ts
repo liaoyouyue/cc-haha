@@ -40,6 +40,7 @@ import {
 import { DEEPSEEK_OAUTH_DUMMY_KEY } from '../deepseekAuth/client.js'
 import { buildDeepSeekFetch } from '../deepseekAuth/fetch.js'
 import { buildProviderMediaFetch } from './providerMedia/fetch.js'
+import { resolveOutboundSessionId } from './requestSessionIdentity.js'
 import { isDebugToStdErr, logForDebugging } from '../../utils/debug.js'
 import {
   getAWSRegion,
@@ -228,10 +229,12 @@ export async function getAnthropicClient({
   const remoteSessionId = process.env.CLAUDE_CODE_REMOTE_SESSION_ID
   const clientApp = process.env.CLAUDE_AGENT_SDK_CLIENT_APP
   const customHeaders = getCustomHeaders()
+  const rootSessionId = getSessionId()
+  const outboundSessionId = resolveOutboundSessionId({ rootSessionId, querySource: source, agentId })
   const defaultHeaders: { [key: string]: string } = {
     'x-app': 'cli',
     'User-Agent': getUserAgent(),
-    'X-Claude-Code-Session-Id': getSessionId(),
+    'X-Claude-Code-Session-Id': outboundSessionId,
     ...customHeaders,
     ...(containerId ? { 'x-claude-remote-container-id': containerId } : {}),
     ...(remoteSessionId
@@ -281,6 +284,13 @@ export async function getAnthropicClient({
     hasExplicitApiKey: !!apiKey,
     hasFallbackApiKey,
   })
+  // OpenAI Codex OAuth derives its own `session-id` (root) and `thread-id`
+  // (per-agent UUIDv5) inside buildOpenAICodexFetch from this header. Keep the
+  // root session ID when an agentId is present so it is not double-hashed;
+  // auxiliary queries without an agentId still use the isolated outbound ID.
+  if (usingOpenAICodex && agentId) {
+    defaultHeaders['X-Claude-Code-Session-Id'] = rootSessionId
+  }
 
   if (!isClaudeSubscriber && !usingOpenAICodex && !usingGrok && !usingDeepSeek) {
     await configureApiKeyHeaders(defaultHeaders, getIsNonInteractiveSession())
@@ -552,7 +562,9 @@ function getScopedProviderClient(
     defaultHeaders: {
       'x-app': 'cli',
       'User-Agent': getUserAgent(),
-      'X-Claude-Code-Session-Id': getSessionId(),
+      'X-Claude-Code-Session-Id': runtimeKind === 'openai_oauth' && options.agentId
+        ? getSessionId()
+        : resolveOutboundSessionId({ rootSessionId: getSessionId(), querySource: options.source, agentId: options.agentId }),
       ...headers,
     },
     maxRetries: options.maxRetries,

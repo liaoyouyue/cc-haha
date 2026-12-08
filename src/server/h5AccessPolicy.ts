@@ -269,7 +269,9 @@ export function classifyH5Request(
   const origin = request.headers.get('Origin')
   const localTrusted = isLocalTrustedRequest(request, url, context, origin)
   if (isFilesystemCapabilityPath(url.pathname)) {
-    return localTrusted ? 'local-trusted' : 'h5-browser'
+    if (localTrusted) return 'local-trusted'
+    if (context.remoteDesktopAuthorized === true) return 'remote-desktop'
+    return 'h5-browser'
   }
 
   if (url.pathname.startsWith('/sdk/') && (localTrusted || context.internalSdkAuthorized)) {
@@ -356,6 +358,9 @@ export function isH5AccessControlPath(pathname: string): boolean {
 const LOCAL_CREDENTIAL_ONLY_PATHS: ReadonlySet<string> = new Set([
   '/api/settings/session-cleanup',
   '/api/adapters/runtime/restart',
+  '/api/server-pair/create',
+  '/api/server-pair/status',
+  '/api/server-pair/cancel',
 ])
 
 /**
@@ -368,7 +373,12 @@ function normalizeApiPath(pathname: string): string {
 }
 
 export function isLocalCredentialOnlyPath(pathname: string): boolean {
-  return LOCAL_CREDENTIAL_ONLY_PATHS.has(normalizeApiPath(pathname))
+  const normalized = normalizeApiPath(pathname)
+  return (
+    LOCAL_CREDENTIAL_ONLY_PATHS.has(normalized) ||
+    normalized === '/api/server-auth' ||
+    normalized.startsWith('/api/server-auth/')
+  )
 }
 
 /**

@@ -2,6 +2,8 @@ import { api } from './client'
 
 export type ActivityStatsRange = '7d' | '30d' | 'all'
 
+export type ActivityStatsSource = 'all' | 'claude' | 'antigravity'
+
 export type DailyActivity = {
   date: string
   messageCount: number
@@ -140,11 +142,13 @@ export type ActivityStatsAddOns = {
 export type ActivityStatsApiResponse = {
   stats: ActivityStats
   range: ActivityStatsRange
+  source?: ActivityStatsSource
   generatedAt: string
 } & Partial<ActivityStatsAddOns>
 
 export type ActivityStatsResponse = ActivityStats & {
   range: ActivityStatsRange
+  source?: ActivityStatsSource
   generatedAt: string
 } & Required<ActivityStatsAddOns>
 
@@ -187,12 +191,20 @@ export const gatewayActivityApi = {
 }
 
 export const activityStatsApi = {
-  async getStats(range: ActivityStatsRange = 'all'): Promise<ActivityStatsResponse> {
+  async getStats(
+    range: ActivityStatsRange = 'all',
+    source: ActivityStatsSource = 'all',
+  ): Promise<ActivityStatsResponse> {
     const suffix = range === 'all' ? '' : `/${range}`
-    const response = await api.get<ActivityStatsApiResponse>(`/api/activity-stats${suffix}`, { timeout: 120_000 })
+    const query = source === 'all' ? '' : `?source=${encodeURIComponent(source)}`
+    const response = await api.get<ActivityStatsApiResponse>(
+      `/api/activity-stats${suffix}${query}`,
+      { timeout: 120_000 },
+    )
     return {
       ...response.stats,
       range: response.range,
+      source: response.source ?? source,
       generatedAt: response.generatedAt,
       // A sidecar that predates these fields omits the keys entirely; collapsing
       // that into the same null the new sidecar sends keeps one unavailable path

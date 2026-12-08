@@ -1,5 +1,9 @@
 import { getMobileActivityTiming, mobileActivityClock } from './mobileActivityClock.js'
-import { getSideChat, isSideChatId } from '../services/sideChatRegistry.js'
+import { getSideChat, isSideChatId, THEME_DIY_PARENT_SENTINEL, type SideChat } from '../services/sideChatRegistry.js'
+
+function isThemeDiySideChat(side: SideChat | undefined): side is SideChat {
+  return Boolean(side && side.parentSessionId === THEME_DIY_PARENT_SENTINEL)
+}
 import { migrationMaintenance } from '../migrationMaintenance.js'
 /**
  * WebSocket connection handler
@@ -869,8 +873,15 @@ function translateCliUsage(usage: unknown): TokenUsage {
 export type WebSocketData = {
   sessionId: string
   connectedAt: number
-  /** `p2p` is the desktop WebRTC endpoint's relay link; index.ts routes it to the P2P broker. */
-  channel: 'client' | 'sdk' | 'p2p'
+  /** `p2p` is the desktop WebRTC endpoint's relay link; `browser-live` streams CDP screencast frames. */
+  channel: 'client' | 'sdk' | 'p2p' | 'browser-live'
+  browserLiveTabId?: string
+  browserLiveSessionId?: string
+  browserLiveDetach?: () => void
+  browserLiveSwitchTab?: (tabId: string) => Promise<string>
+  browserLiveClosed?: boolean
+  /** True when the WebSocket client connected remotely (remote Desktop or remote H5 browser). */
+  remoteClient?: boolean
   clientKind?: 'full' | 'pet'
   /** Only a machine-token authenticated local socket may take over an IM lease. */
   powerActivityLeaseAuthorized?: boolean
@@ -890,6 +901,21 @@ export type WebSocketData = {
 // Active WebSocket clients, grouped by session. Desktop, H5, and IM adapters can
 // legitimately watch the same running session at the same time.
 const activeSessions = new Map<string, Set<SessionConnection>>()
+
+/**
+ * Returns true when at least one active WebSocket client attached to `sessionId`
+ * is a remote client (e.g. a laptop connected to a Mac mini Desktop Host or H5).
+ */
+export function isSessionObservedByRemoteClient(sessionId: string): boolean {
+  const clients = activeSessions.get(sessionId)
+  if (!clients || clients.size === 0) return false
+  for (const client of clients) {
+    if (client.data.channel === 'client' && client.data.remoteClient) {
+      return true
+    }
+  }
+  return false
+}
 let activePetClient: SessionConnection | null = null
 
 const clientOutputCallbacks = new Map<
@@ -2266,7 +2292,8 @@ async function handleDesktopClearCommand(
   ws: SessionConnection,
 ) {
   const { sessionId } = ws.data
-  if (isSideChatId(sessionId)) {
+  const side = getSideChat(sessionId)
+  if (isSideChatId(sessionId) && !isThemeDiySideChat(side)) {
     sendToSession(sessionId, {
       type: 'error',
       message: 'Open a new side chat to clear temporary history',
@@ -2323,8 +2350,14 @@ async function performDesktopClearCommand(
     clearPrewarmState(sessionId)
   }
 
+  const side = getSideChat(sessionId)
   try {
-    await sessionService.clearSessionTranscript(sessionId, workDir || undefined, permissionMode)
+    if (isThemeDiySideChat(side)) {
+      side.started = false
+      side.cliSessionId = crypto.randomUUID()
+    } else {
+      await sessionService.clearSessionTranscript(sessionId, workDir || undefined, permissionMode)
+    }
     forgetAntigravitySwarmSessionMappingsForSession(sessionId)
   } catch (err) {
     sessionClearInProgress.delete(sessionId)
@@ -2592,7 +2625,7 @@ function rejectStartedSideChatProviderChange(
 ): boolean {
   const { sessionId } = ws.data
   const side = getSideChat(sessionId)
-  if (!side?.started) return false
+  if (!side?.started || isThemeDiySideChat(side)) return false
   const providerId = runtimeOverrides.get(sessionId)?.providerId ?? side.launchInfo.runtimeProviderId ?? null
   if (providerId === requestedProviderId) return false
   sendMessage(ws, {
@@ -3041,10 +3074,15 @@ async function handleSetRuntimeConfig(
     const previous = currentSelection ? currentSelection.providerId : launch?.runtimeProviderId
     const selectingAntigravity = nextOverride.providerId === ANTIGRAVITY_PROVIDER_ID
     const changingAgent = selectingAntigravity !== (previous === ANTIGRAVITY_PROVIDER_ID)
-    const workspaceUnsupported = selectingAntigravity && (!launch || launch.agentProfile === 'lean' || !sessionService.shouldPersistSession())
     const side = getSideChat(sessionId)
+    const isThemeDiy = isThemeDiySideChat(side)
+    const workspaceUnsupported = selectingAntigravity && (
+      !launch ||
+      launch.agentProfile === 'lean' ||
+      (!isThemeDiy && !sessionService.shouldPersistSession())
+    )
     const isUnstartedStandaloneSideChat = Boolean(side && !side.started && !side.resumePath)
-    const lockedToAnotherAgent = changingAgent && (
+    const lockedToAnotherAgent = !isThemeDiy && changingAgent && (
       conversationService.hasSession(sessionId) ||
       Boolean(launch?.nativeSessionId) ||
       (launch?.transcriptMessageCount ?? 0) > 0 ||
@@ -3063,6 +3101,16 @@ async function handleSetRuntimeConfig(
       const provider = current?.providerId ?? side.launchInfo.runtimeProviderId ?? null
       if (provider === ANTIGRAVITY_PROVIDER_ID && nextOverride.providerId === ANTIGRAVITY_PROVIDER_ID) {
         if (!conversationService.hasSession(sessionId)) {
+          if (isThemeDiy) {
+            side.started = false
+            side.cliSessionId = crypto.randomUUID()
+            rejectedRuntimeConfigs.delete(sessionId)
+            runtimeOverrides.set(sessionId, nextOverride)
+            runtimeOverrideVersions.set(sessionId, (runtimeOverrideVersions.get(sessionId) ?? 0) + 1)
+            await persistSessionRuntimeConfig(sessionId, nextOverride)
+            broadcastAppliedRuntimeConfig(sessionId)
+            return
+          }
           sendMessage(ws, { type: 'error', code: 'SIDE_CHAT_RUNTIME_RESTART_UNAVAILABLE', message: 'A temporary side chat cannot restart without losing its history. Open a new side chat to change model or reasoning effort.' })
           return
         }
@@ -3089,7 +3137,27 @@ async function handleSetRuntimeConfig(
         return
       }
       const effort = current?.effort ?? side.launchInfo.effortLevel
-      if (!conversationService.hasSession(sessionId) || provider !== nextOverride.providerId || (nextOverride.effort !== undefined && nextOverride.effort !== effort) || (current?.openAIFastMode ?? side.launchInfo.openAIFastMode ?? false) !== (nextOverride.openAIFastMode ?? false)) {
+      const needsRestart = !conversationService.hasSession(sessionId) ||
+        provider !== nextOverride.providerId ||
+        (nextOverride.effort !== undefined && nextOverride.effort !== effort) ||
+        (current?.openAIFastMode ?? side.launchInfo.openAIFastMode ?? false) !== (nextOverride.openAIFastMode ?? false)
+      if (needsRestart) {
+        if (isThemeDiy) {
+          // Theme DIY state lives in ThemeService on the server, so switching between
+          // Antigravity and CC-Haha models (or changing provider/effort) can cleanly
+          // recycle the underlying subprocess while keeping the live theme draft intact.
+          await conversationService.stopSessionAndWait(sessionId, undefined, { requireExit: true })
+          conversationService.clearOutputCallbacks(sessionId)
+          clearPrewarmState(sessionId)
+          side.started = false
+          side.cliSessionId = crypto.randomUUID()
+          rejectedRuntimeConfigs.delete(sessionId)
+          runtimeOverrides.set(sessionId, nextOverride)
+          runtimeOverrideVersions.set(sessionId, (runtimeOverrideVersions.get(sessionId) ?? 0) + 1)
+          await persistSessionRuntimeConfig(sessionId, nextOverride)
+          broadcastAppliedRuntimeConfig(sessionId)
+          return
+        }
         sendMessage(ws, { type: 'error', code: 'SIDE_CHAT_RUNTIME_RESTART_UNAVAILABLE', message: 'A temporary side chat cannot restart without losing its history. Open a new side chat to change provider or reasoning effort.' })
         return
       }
@@ -3180,6 +3248,16 @@ async function handleSetRuntimeConfig(
         const sameFast = (liveRuntime?.openAIFastMode ?? false) === (nextOverride.openAIFastMode ?? false)
         if (sameProvider && sameEffort && sameFast && nextOverride.providerId !== ANTIGRAVITY_PROVIDER_ID) {
           await conversationService.setModel(sessionId, nextOverride.modelId)
+          broadcastAppliedRuntimeConfig(sessionId)
+          return
+        }
+        if (isThemeDiy && side) {
+          await conversationService.stopSessionAndWait(sessionId, undefined, { requireExit: true })
+          conversationService.clearOutputCallbacks(sessionId)
+          clearPrewarmState(sessionId)
+          side.started = false
+          side.cliSessionId = crypto.randomUUID()
+          await persistSessionRuntimeConfig(sessionId, nextOverride)
           broadcastAppliedRuntimeConfig(sessionId)
           return
         }
@@ -3298,6 +3376,12 @@ async function persistSessionPermissionMode(
   mode: string,
   knownWorkDir?: string | null,
 ): Promise<boolean> {
+  const side = getSideChat(sessionId)
+  if (side) {
+    side.launchInfo.permissionMode = mode
+    return true
+  }
+
   const workDir =
     knownWorkDir ||
     conversationService.getSessionWorkDir(sessionId) ||
@@ -3316,6 +3400,26 @@ async function persistSessionRuntimeConfig(
   sessionId: string,
   runtime: RuntimeOverride,
 ): Promise<void> {
+  const side = getSideChat(sessionId)
+  if (side) {
+    side.launchInfo.runtimeProviderId = runtime.providerId
+    side.launchInfo.runtimeModelId = runtime.modelId
+    if (runtime.effort) {
+      side.launchInfo.effortLevel = runtime.effort
+    } else {
+      delete side.launchInfo.effortLevel
+    }
+    side.launchInfo.openAIFastMode = isOpenAIOfficialProviderId(runtime.providerId) && runtime.openAIFastMode === true
+    if (
+      runtime.providerId === ANTIGRAVITY_PROVIDER_ID &&
+      side.launchInfo.permissionMode &&
+      !isAntigravitySupportedPermissionMode(side.launchInfo.permissionMode)
+    ) {
+      side.launchInfo.permissionMode = 'bypassPermissions'
+    }
+    return
+  }
+
   const workDir =
     conversationService.getSessionWorkDir(sessionId) ||
     await sessionService.getSessionWorkDir(sessionId).catch(() => null)

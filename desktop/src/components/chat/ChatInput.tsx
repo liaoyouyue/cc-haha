@@ -65,6 +65,7 @@ import { AgentProfileChip } from './AgentProfileChip'
 import { AgentTeamChip } from './AgentTeamChip'
 import { ComputerUseEnableDialog } from '@/components/computer-use/ComputerUseEnableDialog'
 import { BrowserUseEnableDialog, BrowserUseTargetPill } from '@/components/browser-use/BrowserUseEnableDialog'
+import { RemoteBrowserLiveViewModal } from '@/components/browser-use/RemoteBrowserLiveViewModal'
 import { AgentTeamsCostDialog } from '@/components/agentTeams/AgentTeamsCostDialog'
 import {
   isAntigravitySwarmRequest,
@@ -73,6 +74,7 @@ import {
   withAntigravitySwarmRequest,
 } from '@/lib/agentTeamRequest'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
+import { workspaceOpen } from '@/lib/workspace/openTarget'
 import { recordRecentSkills } from '@/lib/recentSkills'
 import { composerReferencesApi, mentionProviderId } from '@/api/composerReferences'
 import { useCapabilityCatalogStore } from '@/stores/capabilityCatalogStore'
@@ -100,8 +102,10 @@ import { isDesktopRuntime } from '../../lib/desktopRuntime'
 import { executeFastSlashCommand } from '../../lib/fastModeCommand'
 import {
   filesToComposerAttachments,
+  getCachedDesktopImagePreview,
   getDataTransferFiles,
   selectNativeFileAttachments,
+  withDesktopImagePreviews,
   type ComposerAttachment,
 } from '../../lib/composerAttachments'
 import { useComposerFileDrop } from './useComposerFileDrop'
@@ -233,6 +237,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
   const [launchTransitioning, setLaunchTransitioning] = useState(false)
   const [editingQueuedMessageId, setEditingQueuedMessageId] = useState<string | null>(null)
   const [editingQueuedMessageText, setEditingQueuedMessageText] = useState('')
+  const [remoteLiveViewOpen, setRemoteLiveViewOpen] = useState(false)
   const composingRef = useRef(false)
   const composerRef = useRef<MentionComposerHandle>(null)
   const composerContainerRef = useRef<HTMLDivElement>(null)
@@ -335,10 +340,14 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
   const listedSession = useSessionStore((state) => activeTabId ? state.sessions.find((session) => session.id === activeTabId) ?? null : null)
   const isLocallyCreatedEmptySession = useSessionStore((state) => Boolean(activeTabId && state.locallyCreatedEmptySessionIds?.has(activeTabId)))
   const activeSession = listedSession ?? (sideChat ? { ...sideChat, id: sideChat.sessionId, workDirExists: true, workspaceState: 'available' as const, messageCount: 1, projectRoot: sideChat.workDir } : null)
+  const antigravity = useProviderStore((state) => state.antigravity)
+  const antigravityEnabled = useProviderStore((state) => state.antigravityEnabled)
+  const antigravityAvailable = Boolean(antigravity && antigravity.status !== 'not_installed' && antigravityEnabled)
   const isLean = listedSession?.agentProfile === 'lean'
-  const isAntigravity = runtimeSelection?.providerId === ANTIGRAVITY_ACP_PROVIDER_ID ||
-    listedSession?.runtimeProviderId === ANTIGRAVITY_ACP_PROVIDER_ID ||
-    sideChat?.runtimeProviderId === ANTIGRAVITY_ACP_PROVIDER_ID
+  const isAntigravity = runtimeSelection
+    ? runtimeSelection.providerId === ANTIGRAVITY_ACP_PROVIDER_ID
+    : listedSession?.runtimeProviderId === ANTIGRAVITY_ACP_PROVIDER_ID ||
+      sideChat?.runtimeProviderId === ANTIGRAVITY_ACP_PROVIDER_ID
   const loadedMessageCount = sessionState?.messages?.length ?? 0
   const messageCount = Math.max(loadedMessageCount, activeSession?.messageCount ?? 0)
   const memberInfo = useTeamStore((s) => activeTabId ? s.getMemberBySessionId(activeTabId) : null)
@@ -590,6 +599,7 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
     setReferenceOptionId(undefined)
     setFileSearchOpen(false)
     setSlashMenuOpen(false)
+    setRemoteLiveViewOpen(false)
   }, [referenceContext])
 
   // The under-card strip only holds interactive launch controls for an empty
@@ -696,7 +706,9 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
         type: attachment.type,
         mimeType: attachment.mimeType,
         path: attachment.path,
-        previewUrl: attachment.type === 'image' ? attachment.data : undefined,
+        previewUrl: attachment.type === 'image'
+          ? (attachment.previewUrl ?? attachment.data ?? getCachedDesktopImagePreview(attachment.path))
+          : undefined,
         data: attachment.data,
         isDirectory: attachment.isDirectory,
         lineStart: attachment.lineStart,
@@ -710,6 +722,33 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
       attachment.lineStart || attachment.note?.trim() || attachment.quote?.trim() || attachment.diffSide || attachment.hunkId
     ))
     const uploads = nextAttachments.filter((attachment) => !contextAttachments.includes(attachment))
+
+    // Restored history attachments are path-only, so they miss the attach-time
+    // thumbnail. Fill them in without blocking the prefill itself, and update
+    // the saved draft too if the user switches tabs while the IPC is in flight.
+    const prefillChatId = activeTabId
+    void withDesktopImagePreviews(uploads).then((prepared) => {
+      const previewById = new Map<string, string>()
+      for (const attachment of prepared) {
+        if (attachment.id && attachment.previewUrl) previewById.set(attachment.id, attachment.previewUrl)
+      }
+      if (previewById.size === 0) return
+      const applyPreviews = (items: ComposerAttachment[]) => items.map((attachment) => {
+        const previewUrl = attachment.id ? previewById.get(attachment.id) : undefined
+        return previewUrl && !attachment.previewUrl ? { ...attachment, previewUrl } : attachment
+      })
+      if (currentChatRef.current === prefillChatId) {
+        setComposerAttachments(applyPreviews)
+        return
+      }
+      const savedDraft = useChatStore.getState().sessions[prefillChatId]?.composerDraft
+      if (savedDraft?.attachments.length) {
+        useChatStore.getState().setComposerDraft(prefillChatId, {
+          ...savedDraft,
+          attachments: applyPreviews(savedDraft.attachments),
+        })
+      }
+    })
 
     if (composerPrefill.mode === 'append') {
       setComposerAttachments((previous) => [...previous, ...uploads])
@@ -1190,9 +1229,22 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
     disconnectSession(oldId)
     replaceTabSession(oldId, newId)
     connectToSession(newId)
-    deleteSession(oldId).catch(() => {})
+    if (useSessionStore.getState().pinnedSessionIds.includes(oldId)) {
+      void sessionStore.migratePinnedSession(oldId, newId)
+        .catch(() => {
+          useUIStore.getState().addToast({
+            type: 'error',
+            message: t('sidebar.pinSessionFailed'),
+          })
+        })
+        .finally(() => {
+          deleteSession(oldId).catch(() => {})
+        })
+    } else {
+      deleteSession(oldId).catch(() => {})
+    }
     return newId
-  }, [activeTabId, isAntigravity, isLean])
+  }, [activeTabId, isAntigravity, isLean, t])
 
   const handleLaunchWorkDirChange = useCallback(async (newWorkDir: string) => {
     updateRepositoryLaunchDraft(() => ({
@@ -1220,9 +1272,6 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
     // Belt and braces: the composer is disabled too, but every send path (Enter,
     // slash-Enter, programmatic) funnels through here.
     if (questionPending) return
-    // A brand-new session has no runtime selection yet; the provider list is
-    // only fetched when the model picker mounts. Without it the first message
-    // falls back to the official provider and fails with "Not logged in".
     const providerStore = useProviderStore.getState()
     if (!providerStore.hasLoadedProviders) await providerStore.fetchProviders()
     const text = input.trim()
@@ -1356,8 +1405,19 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
         note: reference.note,
         quote: reference.quote,
       }))
-    const visibleAttachmentPayload: AttachmentRef[] = [
-      ...uploadAttachmentPayload,
+    const visibleAttachmentPayload = [
+      ...attachments.map((attachment) => ({
+        type: attachment.type,
+        name: attachment.name,
+        path: attachment.path,
+        data: attachment.data,
+        ...(attachment.previewUrl ? { previewUrl: attachment.previewUrl } : {}),
+        mimeType: attachment.mimeType,
+        lineStart: attachment.lineStart,
+        lineEnd: attachment.lineEnd,
+        note: attachment.note,
+        quote: attachment.quote,
+      })),
       ...workspaceReferences.map((reference): AttachmentRef => ({
         type: 'file' as const,
         name: reference.name,
@@ -1847,7 +1907,9 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
       trigger={isMobileComposer ? 'elevatedOnly' : 'quiet'}
       // On the desktop the trigger sits at the right of the card: a menu that
       // opened rightwards from it ran past the card and the window edge.
-      menuAlign={isMobileComposer ? 'left' : 'right'}
+      // In compact narrow composers (e.g. Theme DIY / side chat), the shield
+      // sits near the left edge of the toolbar so align left to prevent clipping.
+      menuAlign={isMobileComposer || useCompactControls ? 'left' : 'right'}
     />
   )
 
@@ -1922,6 +1984,15 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
   })
   applyPrefillAgentTeamRef.current = capabilityMenu.setAgentTeamArmed
   transferAgentTeamScopeRef.current = capabilityMenu.transferAgentTeamScope
+  const handleOpenRemoteLiveView = useCallback(() => {
+    if (activeTabId) {
+      const opened = workspaceOpen.remoteBrowser(activeTabId, {
+        hostLabel: capabilityMenu.browserUse.remoteHostName ?? null,
+      })
+      if (opened) return
+    }
+    setRemoteLiveViewOpen(true)
+  }, [activeTabId, capabilityMenu.browserUse.remoteHostName])
 
   const composerPlaceholder =
     capabilityMenu.agentTeamArmed && !isWorkspaceMissing && !questionPending && !isMemberSession
@@ -2274,7 +2345,9 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
               {capabilityMenu.browserUse.armed ? (
                 <BrowserUseTargetPill
                   target={capabilityMenu.browserUse.preferredTarget}
-                  onChange={capabilityMenu.browserUse.setPreferredTarget}
+                  remoteHostName={capabilityMenu.browserUse.remoteOnly ? capabilityMenu.browserUse.remoteHostName : undefined}
+                  onOpenLiveView={capabilityMenu.browserUse.remoteOnly ? handleOpenRemoteLiveView : undefined}
+                  onChange={capabilityMenu.browserUse.remoteOnly ? undefined : capabilityMenu.browserUse.setPreferredTarget}
                   onRemove={capabilityMenu.browserUse.disarm}
                   touch
                 />
@@ -2354,7 +2427,9 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
                   {!isMobileComposer && capabilityMenu.browserUse.armed && !isMemberSession ? (
                     <BrowserUseTargetPill
                       target={capabilityMenu.browserUse.preferredTarget}
-                      onChange={capabilityMenu.browserUse.setPreferredTarget}
+                      remoteHostName={capabilityMenu.browserUse.remoteOnly ? capabilityMenu.browserUse.remoteHostName : undefined}
+                      onOpenLiveView={capabilityMenu.browserUse.remoteOnly ? handleOpenRemoteLiveView : undefined}
+                      onChange={capabilityMenu.browserUse.remoteOnly ? undefined : capabilityMenu.browserUse.setPreferredTarget}
                       onRemove={capabilityMenu.browserUse.disarm}
                     />
                   ) : null}
@@ -2400,12 +2475,22 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
                 <ModelSelector
                   ref={modelSelectorRef}
                   runtimeKey={activeTabId}
+                  includeAntigravity={
+                    Boolean(
+                      sideChat?.parentSessionId === '__theme_diy__' &&
+                      !isActive &&
+                      antigravityAvailable,
+                    )
+                  }
+                  allowCrossEngineSwitch={sideChat?.parentSessionId === '__theme_diy__'}
                   lockedProviderId={
-                    isAntigravity
-                      ? ANTIGRAVITY_ACP_PROVIDER_ID
-                      : sideChat && (sideChat.parentSessionId !== '__theme_diy__' || loadedMessageCount > 0)
-                        ? runtimeSelection?.providerId ?? null
-                        : undefined
+                    sideChat?.parentSessionId === '__theme_diy__'
+                      ? undefined
+                      : isAntigravity
+                        ? ANTIGRAVITY_ACP_PROVIDER_ID
+                        : sideChat
+                          ? runtimeSelection?.providerId ?? null
+                          : undefined
                   }
                   disabled={isActive}
                   compact={useCompactControls}
@@ -2506,6 +2591,13 @@ export function ChatInput({ variant = 'default', compact = false, sessionId, vis
         <input ref={fileInputRef} type="file" multiple className="hidden" onChange={handleFileSelect} />
       </div>
       <ComposerReferenceDetail mention={referenceDetail} onClose={() => setReferenceDetail(null)} />
+      {remoteLiveViewOpen ? (
+        <RemoteBrowserLiveViewModal
+          open={remoteLiveViewOpen}
+          onClose={() => setRemoteLiveViewOpen(false)}
+          sessionId={activeTabId ?? undefined}
+        />
+      ) : null}
     </div>
   )
 }

@@ -71,6 +71,9 @@ claude-haha server token create --name "macbook-pro"
 claude-haha server token list
 claude-haha server token revoke <token-id>
 
+# Generate a 5-minute single-use pairing code, cchaha://connect URI, and terminal QR code
+claude-haha server pair
+
 # Start the standalone remote server (supervises configured IM adapters by default; pass --no-adapters to disable)
 claude-haha server start --host 127.0.0.1 --port 3456 --workspace-root /workspace
 
@@ -78,7 +81,17 @@ claude-haha server start --host 127.0.0.1 --port 3456 --workspace-root /workspac
 claude-haha server status --url http://127.0.0.1:3456 --token <admin-token>
 ```
 
-You can also supply a static admin token via `CC_HAHA_SERVER_ADMIN_TOKEN`. When starting in `remote` mode or on a non-loopback address with zero configured admin tokens, the server automatically generates a one-time `bootstrap` token and prints it to stdout. For Docker, systemd, and Desktop setup steps, see [Standalone Server and Cloud Remote Mode](../desktop/cloud-server.md).
+You can also supply a static admin token via `CC_HAHA_SERVER_ADMIN_TOKEN`, or connect Browser Use to an external / Docker Chromium sidecar via `CC_HAHA_CHROME_CDP_URL` (for example `http://cc-haha-browser:9222`) and `CC_HAHA_CHROME_NO_SANDBOX=1`. When starting in `remote` mode or on a non-loopback address with zero configured admin tokens, the server automatically generates a one-time `bootstrap` token and prints it to stdout. For Docker, one-line installer, Mac mini Host Mode, and secure public access steps, see [Cloud Deployment and Remote Connection](../server/index.md).
+
+### Remote mode architecture and communication flow
+
+The 4-layer architecture and security boundaries between a remote Desktop client and `Bun.serve` (running either as a Mac Host Mode sidecar or a standalone Linux server):
+
+![CC-Haha Server Mode 4-layer technical architecture diagram: Electron client, encrypted transport boundary, Bun.serve core, and remote runtime (Chinese diagram)](../../images/server/03-server-mode-architecture.png)
+
+The end-to-end communication sequence covering one-time pairing, 30-second single-use `ws-ticket` WebSocket setup, Browser Live View, and headless OAuth loopback relay:
+
+![CC-Haha Server Mode communication sequence diagram: 10-second pairing, REST and 30-second ws-ticket WebSocket flow, Browser Live View, and OAuth loopback relay (Chinese diagram)](../../images/server/02-server-mode-sequence.png)
 
 ## Serve the H5 client
 
@@ -138,10 +151,11 @@ CORS restricts browser access to responses; it is not authentication. It does no
 Business REST APIs live under `/api/*` and cover:
 
 - sessions, conversations, search, and filesystem access;
-- settings, permissions, models, effort, and providers;
+- settings, permissions, models, effort, and providers (including batch import `POST /api/providers/import` and headless OAuth completion endpoints);
 - agents, tasks, teams, and scheduled tasks;
-- skills, plugins, the market, and MCP;
-- IM adapters and Computer Use;
+- skills (including `POST /api/skills/upload` and delete), plugins, the market, and MCP (including `POST /api/mcp/preflight`);
+- IM adapters, Browser Use (including `POST /api/browser-use/chrome/connect-cdp`, `POST /api/browser-use/takeover/request`, and `/ws/browser-use-live/:tabId`), and Computer Use;
+- one-time server pairing and admin token management (`/api/server-pair/*`, `/api/server-auth/tokens*`);
 - diagnostics, Doctor, activity statistics, memory, and traces;
 - H5 access control.
 

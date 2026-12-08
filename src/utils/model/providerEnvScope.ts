@@ -1,4 +1,5 @@
 import { AsyncLocalStorage } from 'async_hooks'
+import { getProviderRuntimeEnvironment } from '../../services/api/providerRuntimeContext.js'
 
 /**
  * A saved provider that serves one Agent's model inside a process whose
@@ -50,13 +51,13 @@ export function getRequestProviderRoute(): ProviderRoute | undefined {
 /** Provider-managed env as seen by the current model request. */
 export function readProviderEnv(key: string): string | undefined {
   const route = requestRouteStorage.getStore()
-  return route ? route.env[key] : process.env[key]
+  return route ? route.env[key] : getProviderRuntimeEnvironment()[key]
 }
 
 /** Provider-managed env for decisions keyed by a model outside a request. */
 export function readProviderEnvForModel(model: string, key: string): string | undefined {
   const route = getProviderRouteForModel(model)
-  return route ? route.env[key] : process.env[key]
+  return route ? route.env[key] : getProviderRuntimeEnvironment()[key]
 }
 
 /**

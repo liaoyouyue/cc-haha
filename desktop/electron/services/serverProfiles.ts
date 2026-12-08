@@ -1,9 +1,12 @@
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import type {
   ServerConnectionTestInput,
   ServerConnectionTestResult,
+  ServerPairingClaimInput,
+  ServerPairingClaimResult,
   ServerProfileSaveInput,
   ServerProfileSummary,
   ServerProfilesState,
@@ -249,6 +252,10 @@ export class ServerProfileManager {
 
   getActiveMode(): 'local' | 'remote' {
     return this.settings.activeProfileId === LOCAL_SERVER_PROFILE_ID ? 'local' : 'remote'
+  }
+
+  listRemoteServerUrls(): string[] {
+    return this.settings.profiles.map((entry) => entry.baseUrl)
   }
 
   getActiveRemoteConnection(): {
@@ -561,4 +568,205 @@ export class ServerProfileManager {
       }
     }
   }
+
+  async claimPairing(input: ServerPairingClaimInput): Promise<ServerPairingClaimResult> {
+    const serverUrl = normalizeServerProfileUrl(input.baseUrl)
+    if (!serverUrl) {
+      return {
+        ok: false,
+        latencyMs: 0,
+        serverUrl: input.baseUrl,
+        error: 'Invalid server URL',
+      }
+    }
+
+    const insecurePublicHttp = isInsecurePublicHttpServerUrl(serverUrl)
+    const deviceName = input.deviceName?.trim() || os.hostname() || 'CC-Haha Desktop'
+    const startedAt = this.now()
+
+    try {
+      const res = await this.fetchFn(`${serverUrl}/api/server-pair/claim`, {
+        method: 'POST',
+        cache: 'no-store',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          code: input.code.trim(),
+          deviceName,
+        }),
+        signal: AbortSignal.timeout(8_000),
+      })
+      const latencyMs = Math.max(1, this.now() - startedAt)
+      const body = await res.json().catch(() => null) as Record<string, unknown> | null
+
+      if (!res.ok || !body?.ok || typeof body.token !== 'string') {
+        const errorMessage = typeof body?.error === 'string'
+          ? body.error
+          : `Pairing failed with HTTP ${res.status}`
+        return {
+          ok: false,
+          latencyMs,
+          serverUrl,
+          insecurePublicHttp,
+          code: typeof body?.code === 'string' ? body.code : undefined,
+          error: errorMessage,
+        }
+      }
+
+      const protocolVersion = typeof body.protocolVersion === 'number' ? body.protocolVersion : undefined
+      const protocolCompatible = protocolVersion === undefined || protocolVersion === SUPPORTED_PROTOCOL_VERSION
+      const serverVersion = typeof body.version === 'string' ? body.version : undefined
+      const serverMode = body.serverMode === 'remote' || body.serverMode === 'local'
+        ? body.serverMode
+        : undefined
+      const rawHost = isRecord(body.hostInfo) ? body.hostInfo : null
+      const hostInfo = rawHost && typeof rawHost.hostname === 'string'
+        ? {
+            hostname: rawHost.hostname,
+            platform: typeof rawHost.platform === 'string' ? rawHost.platform : 'unknown',
+            arch: typeof rawHost.arch === 'string' ? rawHost.arch : 'unknown',
+            ...(typeof rawHost.osRelease === 'string' ? { osRelease: rawHost.osRelease } : {}),
+          }
+        : undefined
+      const rawCaps = isRecord(body.capabilities) ? body.capabilities : null
+      const capabilities = rawCaps
+        ? Object.fromEntries(
+            Object.entries(rawCaps).filter(([, v]) => typeof v === 'boolean') as Array<[string, boolean]>,
+          )
+        : undefined
+      const workspaceRoots = Array.isArray(body.workspaceRoots)
+        ? body.workspaceRoots.filter((item): item is string => typeof item === 'string')
+        : undefined
+
+      return {
+        ok: true,
+        latencyMs,
+        serverUrl,
+        token: body.token,
+        tokenId: typeof body.tokenId === 'string' ? body.tokenId : undefined,
+        tokenName: typeof body.tokenName === 'string' ? body.tokenName : undefined,
+        serverVersion,
+        protocolVersion,
+        protocolCompatible,
+        serverMode,
+        hostInfo,
+        capabilities,
+        workspaceRoots,
+        insecurePublicHttp,
+      }
+    } catch (error) {
+      return {
+        ok: false,
+        latencyMs: Math.max(1, this.now() - startedAt),
+        serverUrl,
+        insecurePublicHttp,
+        error: error instanceof Error ? error.message : String(error),
+      }
+    }
+  }
+}
+
+export type RemoteServerCspOrigins = {
+  httpOrigins: string[]
+  wsOrigins: string[]
+}
+
+/**
+ * Extract exact HTTP(S) and matching WS(S) origins for configured remote server
+ * URLs so Electron Main can allowlist only those specific origins in CSP without
+ * opening arbitrary plaintext origins.
+ */
+export function buildRemoteServerCspOrigins(
+  serverUrls: ReadonlyArray<string | null | undefined>,
+): RemoteServerCspOrigins {
+  const httpOrigins: string[] = []
+  const wsOrigins: string[] = []
+  const seenHttp = new Set<string>()
+  const seenWs = new Set<string>()
+
+  for (const raw of serverUrls) {
+    const normalized = normalizeServerProfileUrl(raw)
+    if (!normalized) continue
+    try {
+      const parsed = new URL(normalized)
+      const httpOrigin = parsed.origin
+      const wsOrigin = `${parsed.protocol === 'https:' ? 'wss:' : 'ws:'}//${parsed.host}`
+      if (!seenHttp.has(httpOrigin)) {
+        seenHttp.add(httpOrigin)
+        httpOrigins.push(httpOrigin)
+      }
+      if (!seenWs.has(wsOrigin)) {
+        seenWs.add(wsOrigin)
+        wsOrigins.push(wsOrigin)
+      }
+    } catch {
+      // Ignore unparseable URLs
+    }
+  }
+
+  return { httpOrigins, wsOrigins }
+}
+
+export function buildMainRendererCsp(
+  remoteServerUrls: ReadonlyArray<string | null | undefined> = [],
+): string {
+  const { httpOrigins, wsOrigins } = buildRemoteServerCspOrigins(remoteServerUrls)
+  const extraHttp = httpOrigins.length > 0 ? ` ${httpOrigins.join(' ')}` : ''
+  const extraConnect = [...httpOrigins, ...wsOrigins]
+  const extraConnectSuffix = extraConnect.length > 0 ? ` ${extraConnect.join(' ')}` : ''
+
+  return [
+    "default-src 'self'",
+    "script-src 'self' 'unsafe-inline' 'unsafe-eval'",
+    "style-src 'self' 'unsafe-inline'",
+    "font-src 'self' data:",
+    `img-src 'self' data: blob: https: http://127.0.0.1:* http://localhost:*${extraHttp}`,
+    `connect-src 'self' https: wss: http://127.0.0.1:* http://localhost:* ws://127.0.0.1:* ws://localhost:*${extraConnectSuffix}`,
+    "worker-src 'self' blob:",
+    `media-src 'self' data: blob: https: http://127.0.0.1:* http://localhost:*${extraHttp}`,
+    "object-src 'none'",
+    "base-uri 'self'",
+  ].join('; ')
+}
+
+export type MainRendererCspDetails = {
+  url: string
+  resourceType: string
+  webContentsId?: number
+  responseHeaders?: Record<string, string[]>
+}
+
+export function configureMainRendererCsp(
+  webRequest: {
+    onHeadersReceived(
+      listener: (
+        details: MainRendererCspDetails,
+        callback: (response: { responseHeaders?: Record<string, string[]> }) => void,
+      ) => void,
+    ): void
+  },
+  options: {
+    resolveAllowedRemoteUrls: () => ReadonlyArray<string | null | undefined>
+    isMainRendererDocument: (details: MainRendererCspDetails) => boolean
+    onPolicyApplied?: (origins: RemoteServerCspOrigins) => void
+  },
+): void {
+  webRequest.onHeadersReceived((details, callback) => {
+    if (!options.isMainRendererDocument(details)) {
+      callback({ responseHeaders: details.responseHeaders })
+      return
+    }
+
+    const remoteUrls = options.resolveAllowedRemoteUrls()
+    const origins = buildRemoteServerCspOrigins(remoteUrls)
+    options.onPolicyApplied?.(origins)
+    const csp = buildMainRendererCsp(remoteUrls)
+
+    const nextHeaders: Record<string, string[]> = {}
+    for (const [key, value] of Object.entries(details.responseHeaders ?? {})) {
+      if (key.toLowerCase() === 'content-security-policy') continue
+      nextHeaders[key] = value
+    }
+    nextHeaders['Content-Security-Policy'] = [csp]
+    callback({ responseHeaders: nextHeaders })
+  })
 }

@@ -1,5 +1,5 @@
 import { sanitizeRetryDiagnosticText } from '../../services/api/errorUtils.js'
-import { closeSideChatsForParent, getSideChat, isSideChatId, SIDE_CHAT_BOUNDARY } from './sideChatRegistry.js'
+import { closeSideChatsForParent, getSideChat, isSideChatId, SIDE_CHAT_BOUNDARY, THEME_DIY_PARENT_SENTINEL } from './sideChatRegistry.js'
 import { migrationMaintenance, waitForMigrationExit } from '../migrationMaintenance.js'
 import { powerActivityClock } from './powerActivityClock.js'
 import { SDKPromptSuggestionActivityMessageSchema } from '../../entrypoints/sdk/coreSchemas.js'
@@ -72,6 +72,10 @@ import {
   createAntigravitySessionReferenceBridge,
   type AntigravitySessionReferenceBridge,
 } from './antigravitySessionReferenceBridge.js'
+import {
+  createAntigravityThemeDiyBridge,
+  type AntigravityThemeDiyBridge,
+} from './antigravityThemeDiyBridge.js'
 import { isBrowserUseEnabled } from '../../services/browserUse/config.js'
 import { isComputerUseEnabledForDispatch } from '../../utils/computerUse/skillGate.js'
 import { sessionMessageUuid } from '../../utils/sessionMessageInbox.js'
@@ -348,6 +352,7 @@ type SessionProcess = {
   antigravityBridge?: AntigravityComputerUseBridge | null
   antigravityBrowserUseBridge?: AntigravityBrowserUseBridge | null
   antigravitySessionReferenceBridge?: AntigravitySessionReferenceBridge | null
+  antigravityThemeDiyBridge?: AntigravityThemeDiyBridge | null
   antigravityHistoryDraining?: boolean
   antigravitySwarmPausePending?: boolean
   antigravityConfigUpdateDepth?: number
@@ -821,7 +826,8 @@ export class ConversationService {
     const additionalDirectories = (options?.teamWorker
       ? (await sessionService.getSessionLaunchInfo(options.teamWorker.parentSessionId))?.additionalDirectories
       : launchInfo?.additionalDirectories) ?? []
-    if (isAntigravity && (!launchInfo || (side && side.launchInfo.runtimeProviderId !== ANTIGRAVITY_PROVIDER_ID) || options?.teamWorker || launchInfo.agentProfile === 'lean')) {
+    const isUnstartedStandaloneSideChat = Boolean(side && !side.started && !side.resumePath)
+    if (isAntigravity && (!launchInfo || (side && !isUnstartedStandaloneSideChat && side.launchInfo.runtimeProviderId !== ANTIGRAVITY_PROVIDER_ID) || options?.teamWorker || launchInfo.agentProfile === 'lean')) {
       throw new AntigravityError('ANTIGRAVITY_UNSUPPORTED', 'Antigravity requires a standard chat session.')
     }
     if (isAntigravity && !sessionService.shouldPersistSession()) {
@@ -1320,19 +1326,25 @@ export class ConversationService {
         : undefined
     const retainForkSeedPending = forkSeedPending && loadedForkSeed?.status !== 'empty'
 
+    const isThemeDiySession = side?.parentSessionId === THEME_DIY_PARENT_SENTINEL
     let bridge = await createAntigravityComputerUseBridge(sessionId)
     let browserUseBridge: AntigravityBrowserUseBridge | null = null
     let sessionReferenceBridge: AntigravitySessionReferenceBridge | null = null
+    let themeDiyBridge: AntigravityThemeDiyBridge | null = null
     const closeBridges = async () => {
       await Promise.allSettled([
         bridge?.close(),
         browserUseBridge?.close(),
         sessionReferenceBridge?.close(),
+        themeDiyBridge?.close(),
       ])
     }
     try {
       browserUseBridge = await createAntigravityBrowserUseBridge(sessionId)
       sessionReferenceBridge = await createAntigravitySessionReferenceBridge(sessionId)
+      if (isThemeDiySession) {
+        themeDiyBridge = await createAntigravityThemeDiyBridge(sessionId)
+      }
     } catch (error) {
       await closeBridges()
       throw error
@@ -1341,11 +1353,13 @@ export class ConversationService {
       ...(bridge ? [bridge.mcpServerConfig] : []),
       ...(browserUseBridge ? [browserUseBridge.mcpServerConfig] : []),
       ...(sessionReferenceBridge ? [sessionReferenceBridge.mcpServerConfig] : []),
+      ...(themeDiyBridge ? [themeDiyBridge.mcpServerConfig] : []),
     ]
     const httpMcpSystemPromptParts = [
       bridge?.systemPromptAppend,
       browserUseBridge?.systemPromptAppend,
       sessionReferenceBridge?.systemPromptAppend,
+      themeDiyBridge?.systemPromptAppend,
     ].filter((part): part is string => Boolean(part))
     const httpMcpSystemPromptAppend = httpMcpSystemPromptParts.length > 0
       ? httpMcpSystemPromptParts.join('\n\n')
@@ -1381,6 +1395,14 @@ export class ConversationService {
       bridge = null
       browserUseBridge = null
       sessionReferenceBridge = null
+      themeDiyBridge = null
+      if (isThemeDiySession) {
+        await terminateAntigravityAcpSubprocess(acp)
+        throw new AntigravityError(
+          'ANTIGRAVITY_UNSUPPORTED',
+          'Current Antigravity CLI version does not support HTTP MCP required for Theme DIY. Update Antigravity CLI or choose another model.',
+        )
+      }
     }
 
     const effectiveEffortLevel = acp.hasEffortConfig ? effortLevel : undefined
@@ -1446,6 +1468,7 @@ export class ConversationService {
       antigravityBridge: bridge,
       antigravityBrowserUseBridge: browserUseBridge,
       antigravitySessionReferenceBridge: sessionReferenceBridge,
+      antigravityThemeDiyBridge: themeDiyBridge,
       runtimeSelection: {
         providerId: ANTIGRAVITY_PROVIDER_ID,
         modelId,
@@ -1498,6 +1521,7 @@ export class ConversationService {
         computerUseBridge: bridge,
         browserUseBridge,
         sessionReferenceBridge,
+        themeDiyBridge,
         resolveInlineSessionReferences: (sessionIds, signal) =>
           buildInlineSessionReferenceFallbackContext(sessionIds, { signal }),
         ...(pendingForkSeedContext ? {
@@ -1585,6 +1609,7 @@ export class ConversationService {
         session.antigravityBridge?.close(),
         session.antigravityBrowserUseBridge?.close(),
         session.antigravitySessionReferenceBridge?.close(),
+        session.antigravityThemeDiyBridge?.close(),
       ])
       if (current()) this.sessions.delete(sessionId)
     })
@@ -3044,6 +3069,7 @@ export class ConversationService {
     void session.antigravityBridge?.close()
     void session.antigravityBrowserUseBridge?.close()
     void session.antigravitySessionReferenceBridge?.close()
+    void session.antigravityThemeDiyBridge?.close()
     this.killProcess(sessionId, session)
   }
 
@@ -3090,6 +3116,7 @@ export class ConversationService {
       session.antigravityBridge?.close(),
       session.antigravityBrowserUseBridge?.close(),
       session.antigravitySessionReferenceBridge?.close(),
+      session.antigravityThemeDiyBridge?.close(),
     ])
     if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId)
   }
@@ -3122,6 +3149,7 @@ export class ConversationService {
         session.antigravityBridge?.close(),
         session.antigravityBrowserUseBridge?.close(),
         session.antigravitySessionReferenceBridge?.close(),
+        session.antigravityThemeDiyBridge?.close(),
       ])
       if (this.sessions.get(sessionId) === session) this.sessions.delete(sessionId)
     }))
@@ -3461,6 +3489,7 @@ export class ConversationService {
       'CC_HAHA_SEND_DISABLED_THINKING',
       'CLAUDE_CODE_DISABLE_EXPERIMENTAL_BETAS',
       'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
+      'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE',
       'CLAUDE_CODE_ATTRIBUTION_HEADER',
       'CLAUDE_CODE_MODEL_CONTEXT_WINDOWS',
       OPENAI_OAUTH_PROVIDER_ENV_KEY,
@@ -3862,6 +3891,7 @@ export class ConversationService {
         'ANTHROPIC_DEFAULT_OPUS_MODEL_SUPPORTED_CAPABILITIES',
         'CC_HAHA_SEND_DISABLED_THINKING',
         'CLAUDE_CODE_AUTO_COMPACT_WINDOW',
+        'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE',
         'CLAUDE_CODE_ATTRIBUTION_HEADER',
         'CLAUDE_CODE_MODEL_CONTEXT_WINDOWS',
         OPENAI_OAUTH_PROVIDER_ENV_KEY,
@@ -3929,16 +3959,21 @@ export class ConversationService {
     }
   }
 
-  private resolveCliArgs(baseArgs: string[]): string[] {
+  private resolveCliArgs(
+    baseArgs: string[],
+    platform: NodeJS.Platform = process.platform,
+  ): string[] {
     const launcher = resolveClaudeCliLauncher({
       cliPath: process.env.CLAUDE_CLI_PATH,
       execPath: process.execPath,
     })
 
     if (!launcher) {
-      if (process.platform === 'win32') {
+      if (platform === 'win32') {
         return [
           process.execPath,
+          '--feature=TRANSCRIPT_CLASSIFIER',
+          '--feature=POWERSHELL_AUTO_MODE',
           '--preload',
           path.resolve(import.meta.dir, '../../../preload.ts'),
           path.resolve(import.meta.dir, '../../entrypoints/cli.tsx'),

@@ -4,6 +4,8 @@ import { promises as fs } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { getAnthropicClient } from './client.js'
+import { getSessionId } from '../../bootstrap/state.js'
+import { resolveOutboundSessionId } from './requestSessionIdentity.js'
 import { getProviderRuntimeContext, runWithProviderRuntime, type ProviderRuntimeContext } from './providerRuntimeContext.js'
 import { getOpenAIOAuthTokens, saveOpenAIOAuthTokens } from '../openaiAuth/storage.js'
 
@@ -66,6 +68,22 @@ test('clients retain separate endpoints and credentials when invoked outside the
   await Promise.all(clients.map(client => client.messages.create(request)))
   expect(seen.sort((a, b) => a.id!.localeCompare(b.id!))).toEqual(['a', 'b'].map(id => ({ id, url: `https://${id}.invalid/anthropic/v1/messages`, key: `key-${id}`, auth: null, custom: null })))
   expect(process.env.ANTHROPIC_API_KEY).toBe('parent-key')
+})
+
+test('explicit providers keep auxiliary requests in their own cache session', async () => {
+  const source = 'auto_mode'
+  const expected = resolveOutboundSessionId({ rootSessionId: getSessionId(), querySource: source })
+  const client = await runWithProviderRuntime(runtime('target', {
+    ANTHROPIC_BASE_URL: 'https://target.invalid', ANTHROPIC_API_KEY: 'target-key',
+  }), () => getAnthropicClient({
+    maxRetries: 0, source,
+    fetchOverride: async (_input, init) => {
+      expect(new Headers(init?.headers).get('x-claude-code-session-id')).toBe(expected)
+      return message(request.model)
+    },
+  }))
+  expect(expected).not.toBe(getSessionId())
+  await client.messages.create(request)
 })
 
 test('explicit Claude uses its OAuth token and official endpoint without the parent provider key', async () => {

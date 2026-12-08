@@ -5,6 +5,7 @@ import { useTeamStore } from '@/stores/teamStore'
 import type { TeamDetail, TeamMember } from '@/types/team'
 import type { TeamPlanRecord } from '../../../../src/shared/teamPlan'
 import { useSideChatStore } from '@/stores/sideChatStore'
+import { registerSideChatSession, unregisterSideChatSession } from '@/lib/sideChatSessions'
 import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import '@testing-library/jest-dom'
@@ -12,6 +13,7 @@ import { withAgentTeamRequest } from '@/lib/agentTeamRequest'
 import { withBrowserUseRequest } from '@/lib/browserUseRequest'
 import { COMPUTER_USE_ENABLE_REQUEST } from '@/lib/computerUseEnable'
 import { AGENT_TEAMS_NOTICE_STORAGE_KEY, dismissAgentTeamsNotice } from '@/lib/agentTeamsNotice'
+import { clearDesktopImagePreviewCache } from '@/lib/composerAttachments'
 import { readRecentSkills, RECENT_SKILLS_STORAGE_KEY } from '@/lib/recentSkills'
 import { act, StrictMode } from 'react'
 
@@ -28,6 +30,7 @@ const mocks = vi.hoisted(() => ({
   create: vi.fn(),
   delete: vi.fn(),
   list: vi.fn(),
+  setPinned: vi.fn(),
   getMessages: vi.fn(),
   getGitInfo: vi.fn(),
   getSlashCommands: vi.fn(),
@@ -69,6 +72,7 @@ vi.mock('../../api/sessions', () => ({
     create: mocks.create,
     delete: mocks.delete,
     list: mocks.list,
+    setPinned: mocks.setPinned,
     getMessages: mocks.getMessages,
     getGitInfo: mocks.getGitInfo,
     invalidateGitInfo: vi.fn(),
@@ -178,6 +182,7 @@ import { workflowsApi } from '../../api/workflows'
 import { computerUseApi } from '../../api/computerUse'
 import { browserUseApi } from '../../api/browserUse'
 import { useBrowserUseStore } from '../../stores/browserUseStore'
+import { useServerConnectionStore } from '../../stores/serverConnectionStore'
 import { browserHost } from '../../lib/desktopHost/browserHost'
 import { settingsApi } from '../../api/settings'
 import { useCapabilityCatalogStore } from '../../stores/capabilityCatalogStore'
@@ -752,6 +757,89 @@ describe('ChatInput file mentions', () => {
         expect.objectContaining({ type: 'image', path: '/repo/shot.png', mimeType: 'image/png' }),
       ],
     }))
+  })
+
+  // History attachments carry no thumbnail; restoring one must not fall back to
+  // the server path (403 outside `$HOME`) and turn into a filename chip.
+  it('fills a desktop thumbnail for a path-only image restored from an edit fallback', async () => {
+    const previousHost = window.desktopHost
+    const readImagePreview = vi.fn().mockResolvedValue('data:image/png;base64,PREVIEW')
+    window.desktopHost = {
+      ...browserHost,
+      ...(previousHost ?? {}),
+      kind: 'electron',
+      isDesktop: true,
+      files: { ...(previousHost ?? browserHost).files, readImagePreview },
+    }
+    try {
+      render(<ChatInput compact />)
+      act(() => useChatStore.getState().queueComposerPrefill(sessionId, {
+        text: 'edited prompt',
+        attachments: [{ type: 'image', name: 'shot.png', path: 'E:\\Tool\\Temp\\shot.png', mimeType: 'image/png' }],
+      }))
+
+      await waitFor(() => {
+        expect(screen.getByAltText('shot.png')).toHaveAttribute('src', 'data:image/png;base64,PREVIEW')
+      })
+      expect(readImagePreview).toHaveBeenCalledWith('E:\\Tool\\Temp\\shot.png')
+
+      fireEvent.keyDown(getComposerElement(), { key: 'Enter' })
+      expect(mocks.wsSend).toHaveBeenCalledWith(sessionId, expect.objectContaining({
+        content: expect.stringContaining('edited prompt'),
+        attachments: [expect.not.objectContaining({ previewUrl: expect.anything() })],
+      }))
+      const sentMessage = useChatStore.getState().sessions[sessionId]?.messages.findLast((m) => m.type === 'user_text')
+      expect(sentMessage?.type === 'user_text' ? sentMessage.attachments?.[0] : undefined).toEqual(
+        expect.objectContaining({
+          type: 'image',
+          path: 'E:\\Tool\\Temp\\shot.png',
+          previewUrl: 'data:image/png;base64,PREVIEW',
+        }),
+      )
+    } finally {
+      clearDesktopImagePreviewCache()
+      window.desktopHost = previousHost
+    }
+  })
+
+  it('retains a delayed prefill thumbnail in composerDraft when switching tabs before IPC finishes', async () => {
+    const previousHost = window.desktopHost
+    let resolvePreview!: (value: string | null) => void
+    const readImagePreview = vi.fn(() => new Promise<string | null>((resolve) => {
+      resolvePreview = resolve
+    }))
+    window.desktopHost = {
+      ...browserHost,
+      ...(previousHost ?? {}),
+      kind: 'electron',
+      isDesktop: true,
+      files: { ...(previousHost ?? browserHost).files, readImagePreview },
+    }
+    const otherTabId = 'session-other'
+    try {
+      useTabStore.getState().openTab(otherTabId, 'Other')
+      useTabStore.getState().setActiveTab(sessionId)
+      render(<ChatInput compact />)
+
+      act(() => useChatStore.getState().queueComposerPrefill(sessionId, {
+        text: 'draft prompt',
+        attachments: [{ type: 'image', name: 'delayed.png', path: 'E:\\Tool\\Temp\\delayed.png', mimeType: 'image/png' }],
+      }))
+
+      // Switch away before the desktop host finishes decoding the thumbnail.
+      act(() => useTabStore.getState().setActiveTab(otherTabId))
+      await act(async () => {
+        resolvePreview('data:image/png;base64,DELAYED_THUMB')
+      })
+
+      act(() => useTabStore.getState().setActiveTab(sessionId))
+      await waitFor(() => {
+        expect(screen.getByAltText('delayed.png')).toHaveAttribute('src', 'data:image/png;base64,DELAYED_THUMB')
+      })
+    } finally {
+      clearDesktopImagePreviewCache()
+      window.desktopHost = previousHost
+    }
   })
 
   it('restores removable workspace and session references from an edit fallback', async () => {
@@ -3232,6 +3320,97 @@ describe('ChatInput file mentions', () => {
     }
   })
 
+  it('falls back to RemoteBrowserLiveViewModal when clicking remote Browser Use pill inside a SideChat', async () => {
+    const previousHost = window.desktopHost
+    const previousConn = useServerConnectionStore.getState()
+    const originalWs = globalThis.WebSocket
+    class StubWs {
+      static OPEN = 1
+      static CLOSED = 3
+      readyState = 1
+      onopen: (() => void) | null = null
+      onmessage: ((e: { data: string }) => void) | null = null
+      onerror: (() => void) | null = null
+      onclose: (() => void) | null = null
+      send() {}
+      close() { this.readyState = 3 }
+    }
+    const sideSessionId = 'side-chat-remote-1'
+    window.desktopHost = { ...browserHost, kind: 'electron', isDesktop: true }
+    vi.stubGlobal('WebSocket', StubWs)
+    useBrowserUseStore.getState().reset()
+    useBrowserUseStore.setState({
+      config: {
+        enabled: true,
+        preferredTarget: 'chrome',
+        showCursorOverlay: true,
+        autoOpenWorkspacePanel: true,
+        managedChromeHeadless: false,
+      },
+      loaded: true,
+    })
+    useServerConnectionStore.setState({
+      activeMode: 'remote',
+      hostInfo: { hostname: 'Mac-mini', platform: 'darwin', arch: 'arm64' } as never,
+      capabilities: { ...previousConn.capabilities, workspaceBrowserBridge: false },
+    })
+    registerSideChatSession(sideSessionId, sessionId, '/repo')
+    useSideChatStore.setState({
+      entries: {
+        [sideSessionId]: {
+          sessionId: sideSessionId,
+          parentSessionId: sessionId,
+          title: 'Side question',
+          workDir: '/repo',
+          ephemeral: true,
+        },
+      },
+    })
+    const getConfigSpy = vi.spyOn(browserUseApi, 'getConfig').mockResolvedValue({
+      enabled: true,
+      preferredTarget: 'chrome',
+      showCursorOverlay: true,
+      autoOpenWorkspacePanel: true,
+      managedChromeHeadless: false,
+    })
+    const resolveSpy = vi.spyOn(browserUseApi, 'resolveLiveViewWsUrl').mockResolvedValue(
+      'ws://mac-mini.local:3456/ws/browser-use-live/active?ticket=wst_side',
+    )
+
+    try {
+      render(<ChatInput sessionId={sideSessionId} compact />)
+      fireEvent.click(screen.getByLabelText('Open composer tools'))
+      const row = await screen.findByRole('option', { name: /Browser Use/ })
+      await waitFor(() => expect(row.querySelector('input[type="checkbox"]')).not.toBeNull())
+      fireEvent.click(row.querySelector('input[type="checkbox"]')!)
+
+      const pill = await screen.findByTestId('browser-use-target-pill')
+      expect(pill).toHaveTextContent('Remote (Mac-mini)')
+
+      // SideChat cannot open a remote-browser workspace tab (openTarget returns null),
+      // so clicking the pill falls back cleanly to opening the modal.
+      fireEvent.click(within(pill).getByRole('button', { name: /Open remote browser live view on Mac-mini/i }))
+      expect(await screen.findByRole('dialog')).toHaveTextContent(/Remote Browser Live View/i)
+      await waitFor(() => {
+        expect(resolveSpy).toHaveBeenCalled()
+      })
+    } finally {
+      window.desktopHost = previousHost
+      vi.unstubAllGlobals()
+      globalThis.WebSocket = originalWs
+      resolveSpy.mockRestore()
+      getConfigSpy.mockRestore()
+      useBrowserUseStore.getState().reset()
+      unregisterSideChatSession(sideSessionId)
+      useSideChatStore.setState({ entries: {} })
+      useServerConnectionStore.setState({
+        activeMode: previousConn.activeMode,
+        hostInfo: previousConn.hostInfo,
+        capabilities: previousConn.capabilities,
+      })
+    }
+  })
+
   it('lists a skill under Recently used after it was sent', async () => {
     const design = {
       kind: 'skill' as const, id: 'design', name: 'design', displayName: 'Design',
@@ -4950,6 +5129,120 @@ describe('ChatInput file mentions', () => {
       modelId: 'gemini-3.8-pro',
       effortLevel: 'high',
     })
+  })
+
+  it('migrates a pinned empty session ID in place before deleting the old session on folder switch', async () => {
+    installElectronFileHost()
+    mocks.dialogOpen.mockResolvedValueOnce('/other')
+    mocks.create.mockResolvedValueOnce({ sessionId: 'session-migrated-pin', workDir: '/other' })
+    mocks.setPinned.mockResolvedValueOnce({
+      success: true,
+      pinned: true,
+      pinnedSessionIds: ['existing-pin', 'session-migrated-pin'],
+    })
+    mocks.delete.mockResolvedValueOnce(undefined)
+    mocks.getRepositoryContext.mockImplementation(async (workDir: string) => ({
+      ...okRepositoryContext(),
+      workDir,
+      repoRoot: workDir,
+      repoName: workDir.split('/').filter(Boolean).pop() ?? 'repo',
+    }))
+    useSessionStore.getState().setPinnedSessionIds(['existing-pin', sessionId])
+    useSessionStore.setState({
+      sessions: [{
+        id: sessionId,
+        title: 'New Session',
+        createdAt: '2026-11-26T00:00:00.000Z',
+        modifiedAt: '2026-11-26T00:00:00.000Z',
+        messageCount: 0,
+        projectPath: '/repo',
+        workDir: '/repo',
+        workDirExists: true,
+      }],
+      activeSessionId: sessionId,
+    })
+    useChatStore.setState({
+      sessions: {
+        [sessionId]: {
+          ...useChatStore.getState().sessions[sessionId]!,
+          messages: [],
+          chatState: 'idle',
+          connectionState: 'connected',
+        },
+      },
+    })
+
+    render(<ChatInput variant="hero" />)
+
+    await openLocationMenu()
+    fireEvent.click(screen.getAllByTitle('/repo')[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: /Choose a different folder/ }))
+
+    await waitFor(() => {
+      expect(mocks.setPinned).toHaveBeenCalledWith('session-migrated-pin', true, {
+        replaceSessionId: sessionId,
+      })
+    })
+    await waitFor(() => {
+      expect(mocks.delete).toHaveBeenCalledWith(sessionId)
+    })
+    expect(useSessionStore.getState().pinnedSessionIds).toEqual(['existing-pin', 'session-migrated-pin'])
+    useSessionStore.getState().setPinnedSessionIds([])
+  })
+
+  it('surfaces an error toast when migrating a pinned empty session fails on folder switch', async () => {
+    installElectronFileHost()
+    mocks.dialogOpen.mockResolvedValueOnce('/other')
+    mocks.create.mockResolvedValueOnce({ sessionId: 'session-migrated-fail', workDir: '/other' })
+    mocks.setPinned.mockRejectedValueOnce(new Error('pin write failed'))
+    mocks.delete.mockResolvedValueOnce(undefined)
+    mocks.getRepositoryContext.mockImplementation(async (workDir: string) => ({
+      ...okRepositoryContext(),
+      workDir,
+      repoRoot: workDir,
+      repoName: workDir.split('/').filter(Boolean).pop() ?? 'repo',
+    }))
+    useUIStore.setState({ toasts: [] })
+    useSessionStore.getState().setPinnedSessionIds([sessionId])
+    useSessionStore.setState({
+      sessions: [{
+        id: sessionId,
+        title: 'New Session',
+        createdAt: '2026-11-26T00:00:00.000Z',
+        modifiedAt: '2026-11-26T00:00:00.000Z',
+        messageCount: 0,
+        projectPath: '/repo',
+        workDir: '/repo',
+        workDirExists: true,
+      }],
+      activeSessionId: sessionId,
+    })
+    useChatStore.setState({
+      sessions: {
+        [sessionId]: {
+          ...useChatStore.getState().sessions[sessionId]!,
+          messages: [],
+          chatState: 'idle',
+          connectionState: 'connected',
+        },
+      },
+    })
+
+    render(<ChatInput variant="hero" />)
+
+    await openLocationMenu()
+    fireEvent.click(screen.getAllByTitle('/repo')[0]!)
+    fireEvent.click(await screen.findByRole('button', { name: /Choose a different folder/ }))
+
+    await waitFor(() => {
+      expect(useUIStore.getState().toasts).toContainEqual(expect.objectContaining({
+        type: 'error',
+      }))
+    })
+    await waitFor(() => {
+      expect(mocks.delete).toHaveBeenCalledWith(sessionId)
+    })
+    useSessionStore.getState().setPinnedSessionIds([])
   })
 
   it('loads the provider list before the first send so a new session does not fall back to the official provider', async () => {

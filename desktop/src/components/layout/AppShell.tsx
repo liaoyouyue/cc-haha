@@ -1,5 +1,6 @@
 import { TaskEditorHost } from '@/components/tasks/TaskEditorHost'
 import { ThemeDiyStudioHost } from '@/features/themeDiy/ThemeDiyStudioHost'
+import { ThemeVisualBackdrop } from '@/features/themeDiy/ThemeVisualBackdrop'
 import { useCustomThemeStore } from '@/stores/customThemeStore'
 import { useScheduledTasksSync } from '@/hooks/useScheduledTasksSync'
 import { Monitor } from 'lucide-react'
@@ -415,7 +416,17 @@ export function AppShell() {
   }
 
   if (shellLayout !== 'desktop') {
-    return <><MobileShell layout={shellLayout} preferencesRequest={desktopUiPreferencesRequest} /><TaskEditorHost /><ThemeDiyStudioHost /></>
+    return (
+      <>
+        <MobileShell
+          layout={shellLayout}
+          preferencesRequest={desktopUiPreferencesRequest}
+          onPreferencesConsumed={consumeDesktopUiPreferencesRequest}
+        />
+        <TaskEditorHost />
+        <ThemeDiyStudioHost />
+      </>
+    )
   }
 
   const isRightSidebar = sidebarPosition === 'right'
@@ -443,6 +454,7 @@ export function AppShell() {
           data-testid="sidebar-glass-backdrop"
           className="v6c-sidebar-glass pointer-events-none absolute inset-0"
         />
+        <ThemeVisualBackdrop surface="sidebar" />
         <Sidebar
           desktopUiPreferencesRequest={desktopUiPreferencesRequest}
           onDesktopUiPreferencesConsumed={consumeDesktopUiPreferencesRequest}
@@ -463,7 +475,7 @@ export function AppShell() {
         data-sidebar-state={sidebarOpen ? 'open' : 'closed'}
         data-sidebar-position={sidebarPosition}
         data-canvas-inset="false"
-        className={`min-w-0 flex-1 flex flex-col overflow-hidden v6c-main-canvas ${
+        className={`relative min-w-0 flex-1 flex flex-col overflow-hidden v6c-main-canvas ${
           isWorkspaceFullscreen
             ? ''
             : isRightSidebar
@@ -471,10 +483,13 @@ export function AppShell() {
               : 'border-l border-[var(--color-border)]'
         }`}
       >
-        <WorkspaceHeaderProvider>
-          <TabBar />
-          <ContentRouter />
-        </WorkspaceHeaderProvider>
+        <ThemeVisualBackdrop surface="canvas" hideCornerMascot={!isActiveChatTab && activeTab?.type !== 'settings'} />
+        <div className="relative z-[3] flex min-h-0 flex-1 flex-col overflow-hidden">
+          <WorkspaceHeaderProvider>
+            <TabBar />
+            <ContentRouter />
+          </WorkspaceHeaderProvider>
+        </div>
       </main>
       {showRightSidebarWindowControls && (
         <div

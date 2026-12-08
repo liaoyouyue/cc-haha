@@ -42,6 +42,7 @@ export const browserHost: DesktopHost = {
     async save() { return unsupported('Server profile management') },
     async delete() { return unsupported('Server profile management') },
     async testConnection() { return unsupported('Server profile management') },
+    async claimPairing() { return unsupported('Server profile management') },
     async switchProfile() { return unsupported('Server profile management') },
     async stopLocalSidecar() { return unsupported('Server profile management') },
     async onProfileChanged() { return noopUnlisten },
@@ -129,6 +130,9 @@ export const browserHost: DesktopHost = {
     getPathForFile(file) {
       const legacyPath = (file as File & { path?: unknown }).path
       return typeof legacyPath === 'string' ? legacyPath : ''
+    },
+    async readImagePreview() {
+      return null
     },
   },
   events: {
@@ -335,7 +339,11 @@ export const browserHost: DesktopHost = {
       if (typeof window !== 'undefined') {
         const url = new URL(window.location.href)
         url.searchParams.set('themeDiyWindow', '1')
-        window.open(url.toString(), 'cc-haha-theme-diy', 'width=480,height=760')
+        const popup = window.open(url.toString(), 'cc-haha-theme-diy', 'width=640,height=780')
+        if (!popup) {
+          throw new Error('Theme DIY popup window was blocked by the browser')
+        }
+        popup.focus?.()
         return
       }
       unsupported('Opening standalone Theme DIY window')

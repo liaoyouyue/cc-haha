@@ -137,6 +137,11 @@ export async function handleProvidersApi(
       return await handleFetchModels(req)
     }
 
+    // POST /api/providers/import — batch push from a desktop client (deduped)
+    if (id === 'import' && !action && req.method === 'POST') {
+      return await handleBatchProviderImport(req)
+    }
+
     // /api/providers/cc-switch/* — registered before the generic :id handlers
     if (id === 'cc-switch') {
       if (action === 'scan') {
@@ -435,6 +440,122 @@ async function handleCcSwitchImport(req: Request): Promise<Response> {
     const { inputs, skipped } = resolveCcSwitchImports(scan, input.sourceIds)
     const imported = await providerService.importProviders(inputs)
     return Response.json({ imported, skipped })
+  } catch (err) {
+    if (err instanceof z.ZodError) throw ApiError.badRequest(err.issues.map((i) => i.message).join('; '))
+    throw err
+  }
+}
+
+const BatchProviderImportEnvelopeSchema = z.object({
+  providers: z.array(z.unknown()).min(1).max(100),
+  activateFirst: z.boolean().optional(),
+  stripLocalProxy: z.boolean().optional(),
+})
+
+function isLocalOrPrivateProxyUrl(rawUrl: string | undefined): boolean {
+  if (!rawUrl?.trim()) return false
+  try {
+    const host = new URL(rawUrl.trim()).hostname.replace(/^\[/, '').replace(/\]$/, '').toLowerCase()
+    if (
+      host === 'localhost' ||
+      host === '::1' ||
+      host === '127.0.0.1' ||
+      host.startsWith('127.') ||
+      host.endsWith('.local') ||
+      host.startsWith('10.') ||
+      host.startsWith('192.168.') ||
+      host.startsWith('fc') ||
+      host.startsWith('fd') ||
+      host.startsWith('fe80:')
+    ) {
+      return true
+    }
+    const parts = host.split('.')
+    if (parts.length === 4) {
+      const first = Number(parts[0])
+      const second = Number(parts[1])
+      if (first === 172 && second >= 16 && second <= 31) return true
+    }
+    return false
+  } catch {
+    return false
+  }
+}
+
+function normalizeProviderUrlKey(url: string): string {
+  return url.trim().replace(/\/+$/, '').toLowerCase()
+}
+
+async function handleBatchProviderImport(req: Request): Promise<Response> {
+  const body = await parseJsonBody(req)
+  try {
+    const parsed = BatchProviderImportEnvelopeSchema.parse(body)
+    const { providers: existing, activeId } = await providerService.listProviders()
+
+    const existingUrlNames = new Set(
+      existing.map((p) => `${normalizeProviderUrlKey(p.baseUrl)}::${p.name.trim().toLowerCase()}`),
+    )
+    const existingUrlKeys = new Set(
+      existing
+        .filter((p) => p.apiKey.trim().length > 0)
+        .map((p) => `${normalizeProviderUrlKey(p.baseUrl)}::${p.apiKey.trim()}`),
+    )
+
+    const toImport: Array<z.infer<typeof CreateProviderSchema>> = []
+    const skipped: Array<{ name: string; reason: string }> = []
+    const failed: Array<{ name: string; reason: string }> = []
+
+    for (let idx = 0; idx < parsed.providers.length; idx += 1) {
+      const rawCandidate = parsed.providers[idx]
+      const fallbackName =
+        rawCandidate && typeof rawCandidate === 'object' && typeof (rawCandidate as Record<string, unknown>).name === 'string'
+          ? String((rawCandidate as Record<string, unknown>).name).trim() || `provider#${idx + 1}`
+          : `provider#${idx + 1}`
+
+      const validated = CreateProviderSchema.safeParse(rawCandidate)
+      if (!validated.success) {
+        failed.push({
+          name: fallbackName,
+          reason: validated.error.issues.map((i) => `${i.path.join('.') || 'provider'}: ${i.message}`).join('; '),
+        })
+        continue
+      }
+
+      const candidate = validated.data
+      const normalizedUrl = normalizeProviderUrlKey(candidate.baseUrl)
+      const urlNameKey = `${normalizedUrl}::${candidate.name.trim().toLowerCase()}`
+      const urlApiKey = candidate.apiKey.trim() ? `${normalizedUrl}::${candidate.apiKey.trim()}` : null
+
+      if (existingUrlNames.has(urlNameKey) || (urlApiKey && existingUrlKeys.has(urlApiKey))) {
+        skipped.push({ name: candidate.name, reason: 'duplicate' })
+        continue
+      }
+
+      const sanitized =
+        parsed.stripLocalProxy !== false &&
+        candidate.proxy?.mode === 'manual' &&
+        isLocalOrPrivateProxyUrl(candidate.proxy.url)
+          ? { ...candidate, proxy: { mode: 'follow_global' as const } }
+          : candidate
+
+      existingUrlNames.add(urlNameKey)
+      if (urlApiKey) existingUrlKeys.add(urlApiKey)
+      toImport.push(sanitized)
+    }
+
+    const imported = toImport.length > 0 ? await providerService.importProviders(toImport) : []
+    let activatedProviderId: string | null = activeId
+    if (parsed.activateFirst && !activeId && imported[0]) {
+      await providerService.activateProvider(imported[0].id)
+      activatedProviderId = imported[0].id
+    }
+
+    return Response.json({
+      imported,
+      skipped,
+      failed,
+      activeProviderId: activatedProviderId,
+    }, { status: imported.length > 0 ? 201 : 200 })
   } catch (err) {
     if (err instanceof z.ZodError) throw ApiError.badRequest(err.issues.map((i) => i.message).join('; '))
     throw err

@@ -11,6 +11,8 @@ import type {
   LocalRuntimeBusyState,
   ServerConnectionTestInput,
   ServerConnectionTestResult,
+  ServerPairingClaimInput,
+  ServerPairingClaimResult,
   ServerProfileMode,
   ServerProfileSaveInput,
   ServerProfileSummary,
@@ -85,6 +87,7 @@ type ServerConnectionStore = {
   saveProfile: (input: ServerProfileSaveInput) => Promise<ServerProfileSummary>
   deleteProfile: (id: string) => Promise<void>
   testConnection: (input: ServerConnectionTestInput) => Promise<ServerConnectionTestResult>
+  claimPairing: (input: ServerPairingClaimInput) => Promise<ServerPairingClaimResult>
   requestSwitchProfile: (profileId: string, policy?: 'auto' | 'stop' | 'keep') => Promise<boolean>
   cancelPendingBusySwitch: () => void
   stopLocalSidecar: () => Promise<void>
@@ -93,6 +96,7 @@ type ServerConnectionStore = {
 function applyProfilesState(
   state: ServerProfilesState,
   set: (partial: Partial<ServerConnectionStore>) => void,
+  previousActiveProfileId?: string,
 ) {
   setActiveTabProfileScope(state.activeProfileId)
   setActiveServerMode(state.activeMode)
@@ -101,6 +105,7 @@ function applyProfilesState(
     state.activeMode === 'remote' && activeProfile
       ? isInsecurePublicHttpServerUrl(activeProfile.baseUrl)
       : false
+  const profileChanged = previousActiveProfileId !== undefined && previousActiveProfileId !== state.activeProfileId
   set({
     initialized: true,
     activeProfileId: state.activeProfileId,
@@ -109,6 +114,17 @@ function applyProfilesState(
     profiles: state.profiles,
     insecurePublicHttp,
     capabilities: state.activeMode === 'remote' ? DEFAULT_REMOTE_CAPABILITIES : DEFAULT_LOCAL_CAPABILITIES,
+    ...(profileChanged
+      ? {
+          hostInfo: null,
+          workspaceRoots: [],
+          serverVersion: null,
+          protocolVersion: null,
+          protocolCompatible: true,
+          latencyMs: null,
+          lastError: null,
+        }
+      : {}),
   })
 }
 
@@ -130,24 +146,25 @@ async function resetStoresForServerSwitch(defaultWorkDir?: string | null) {
     { useSessionStore },
     { useChatStore },
     { useProviderStore },
+    { useBrowserUseStore },
+    { useTeamStore },
+    { useTeamPlanStore },
     { useUIStore },
   ] = await Promise.all([
     import('./tabStore'),
     import('./sessionStore'),
     import('./chatStore'),
     import('./providerStore'),
+    import('./browserUseStore'),
+    import('./teamStore'),
+    import('./teamPlanStore'),
     import('./uiStore'),
   ])
   useTabStore.getState().resetInMemoryTabsForProfileSwitch()
-  useSessionStore.setState({
-    sessions: [],
-    activeSessionId: null,
-    projectHistory: {},
-    projectSessionTotals: {},
-    projectArchivedTotals: {},
-    isLoading: false,
-    error: null,
-  })
+  useBrowserUseStore.getState().reset()
+  useTeamStore.getState().clearTeam()
+  useTeamPlanStore.getState().reset()
+  useSessionStore.getState().resetForServerSwitch()
   useChatStore.setState({
     sessions: {},
   })
@@ -188,8 +205,9 @@ export const useServerConnectionStore = create<ServerConnectionStore>((set, get)
     const host = getDesktopHost()
     if (!host.isDesktop) return null
     try {
+      const prevProfileId = get().activeProfileId
       const state = await host.serverProfiles.getState()
-      applyProfilesState(state, set)
+      applyProfilesState(state, set, prevProfileId)
       if (!hostSubscriptionInstalled) {
         hostSubscriptionInstalled = true
         void host.serverProfiles.onProfileChanged((nextState) => {
@@ -243,7 +261,7 @@ export const useServerConnectionStore = create<ServerConnectionStore>((set, get)
               ...(mode === 'remote' ? DEFAULT_REMOTE_CAPABILITIES : DEFAULT_LOCAL_CAPABILITIES),
               ...status.capabilities,
               ...(mode === 'remote'
-                ? { localOpenWith: false, computerUse: false, workspaceBrowserBridge: false }
+                ? { localOpenWith: false, workspaceBrowserBridge: false }
                 : {}),
             }
           : mode === 'remote'
@@ -279,8 +297,9 @@ export const useServerConnectionStore = create<ServerConnectionStore>((set, get)
     if (wasActive) {
       await saveOpenTabsBeforeSwitch()
     }
+    const prevProfileId = get().activeProfileId
     const result = await host.serverProfiles.delete(id)
-    applyProfilesState(result.state, set)
+    applyProfilesState(result.state, set, prevProfileId)
     if (result.switchedToLocal && result.serverUrl) {
       setBaseUrl(result.serverUrl)
       setAuthToken(result.authToken ?? null)
@@ -292,6 +311,10 @@ export const useServerConnectionStore = create<ServerConnectionStore>((set, get)
 
   testConnection: async (input) => {
     return getDesktopHost().serverProfiles.testConnection(input)
+  },
+
+  claimPairing: async (input) => {
+    return getDesktopHost().serverProfiles.claimPairing(input)
   },
 
   requestSwitchProfile: async (profileId, policy = 'auto') => {
@@ -317,11 +340,12 @@ export const useServerConnectionStore = create<ServerConnectionStore>((set, get)
         return false
       }
 
+      const prevProfileId = get().activeProfileId
       const targetProfile = outcome.state.profiles.find((entry) => entry.id === outcome.state.activeProfileId)
       set({ pendingBusySwitch: null })
       setBaseUrl(outcome.serverUrl)
       setAuthToken(outcome.authToken)
-      applyProfilesState(outcome.state, set)
+      applyProfilesState(outcome.state, set, prevProfileId)
       await resetStoresForServerSwitch(targetProfile?.defaultWorkDir ?? null)
       set((s) => ({
         connectionStatus: 'connecting',

@@ -75,6 +75,11 @@ import type {
   SlashCommandOption,
   SlashCommandSource,
 } from '../types/slashCommand'
+import { getCachedDesktopImagePreview } from '../lib/composerAttachments'
+
+export type DisplayAttachmentRef = AttachmentRef & {
+  previewUrl?: string
+}
 
 type ConnectionState = 'disconnected' | 'connecting' | 'connected' | 'reconnecting'
 
@@ -131,7 +136,7 @@ export type QueuedUserMessage = {
   content: string
   attachments?: AttachmentRef[]
   displayContent: string
-  displayAttachments?: AttachmentRef[]
+  displayAttachments?: DisplayAttachmentRef[]
   createdAt: number
 }
 
@@ -675,7 +680,7 @@ type ChatStore = {
     sessionId: string,
     content: string,
     attachments?: AttachmentRef[],
-    options?: { sessionReferences?: Array<{ sessionId: string }>; displayContent?: string; displayAttachments?: AttachmentRef[]; hideDisplayContent?: boolean },
+    options?: { sessionReferences?: Array<{ sessionId: string }>; displayContent?: string; displayAttachments?: DisplayAttachmentRef[]; hideDisplayContent?: boolean },
   ) => boolean
   respondToPermission: (
     sessionId: string,
@@ -714,7 +719,15 @@ type ChatStore = {
       backgroundAgentTasks?: Record<string, BackgroundAgentTask>
     },
     /** Reject errors and skipped/incomplete reloads after a destructive rewind. */
-    options?: { requireApplied?: boolean },
+    options?: {
+      requireApplied?: boolean
+      /**
+       * Preserve unpersisted live rows (e.g. startup/turn errors and
+       * unconfirmed user prompts) while reconciling durable transcript rows
+       * from disk. Leave unset for destructive reloads such as `/rewind`.
+       */
+      preserveLiveMessages?: boolean
+    },
   ) => Promise<void>
   queueComposerPrefill: (
     sessionId: string,
@@ -2390,6 +2403,86 @@ function coalesceAnchoredLiveProse(
   }
 }
 
+function mergeRestoredErrorTranscriptIds(
+  messages: UIMessage[],
+  restoredMessages: UIMessage[],
+): UIMessage[] {
+  const restoredErrors = restoredMessages.filter((
+    message,
+  ): message is Extract<UIMessage, { type: 'error' }> =>
+    message.type === 'error' &&
+    typeof message.transcriptMessageId === 'string' &&
+    message.transcriptMessageId.length > 0)
+
+  if (restoredErrors.length === 0) return messages
+
+  const claimedErrorIds = new Set(messages.flatMap((message) => (
+    message.type === 'error' && message.transcriptMessageId
+      ? [message.transcriptMessageId]
+      : []
+  )))
+  let restoredCursor = 0
+  let changed = false
+  const merged = messages.map((message) => {
+    if (message.type !== 'error') return message
+    if (message.transcriptMessageId) {
+      const anchorIndex = restoredErrors.findIndex((candidate, index) =>
+        index >= restoredCursor &&
+        candidate.transcriptMessageId === message.transcriptMessageId)
+      if (anchorIndex >= 0) restoredCursor = anchorIndex + 1
+      return message
+    }
+    const matchIndex = restoredErrors.findIndex((candidate, index) =>
+      index >= restoredCursor &&
+      !claimedErrorIds.has(candidate.transcriptMessageId!) &&
+      candidate.message.trim() === message.message.trim())
+    if (matchIndex === -1) return message
+    const transcriptMessageId = restoredErrors[matchIndex]!.transcriptMessageId!
+    restoredCursor = matchIndex + 1
+    claimedErrorIds.add(transcriptMessageId)
+    changed = true
+    return {
+      ...message,
+      transcriptMessageId,
+    }
+  })
+
+  return changed ? merged : messages
+}
+
+function mergeNonDestructiveHistoryReload(
+  restoredMessages: UIMessage[],
+  liveMessages: UIMessage[],
+  liveGoalEventsWhileLoading: UIMessage[],
+): UIMessage[] {
+  const liveGoalEventIds = new Set(liveGoalEventsWhileLoading.map((message) => message.id))
+  const matchedLive = dropDuplicateTranscriptTextMessages(
+    mergeRestoredErrorTranscriptIds(
+      mergeRestoredTranscriptMessageIds(liveMessages, restoredMessages),
+      restoredMessages,
+    ),
+  )
+  // Durable foreground output (assistant text, thinking, tool calls/results)
+  // comes from disk on an idle reload, while transient client-only rows —
+  // startup/turn errors that are never written to JSONL, unconfirmed user
+  // prompts from a failed start, stopped notices, and task summaries — must
+  // survive background refreshes instead of flashing the chat back to empty.
+  const preservedLive = matchedLive.filter((message) => {
+    if (message.type === 'error') return true
+    if (message.type === 'user_text') {
+      return message.awaitingReplay === true || Boolean(message.transcriptMessageId)
+    }
+    if (message.type === 'task_summary') return true
+    if (message.type === 'system') {
+      return message.generationStopped === true || Boolean(message.backgroundContinueTaskIds?.length)
+    }
+    if (message.type === 'goal_event') return liveGoalEventIds.has(message.id)
+    return false
+  })
+  if (preservedLive.length === 0) return restoredMessages
+  return mergeColdRestoredHistoryIntoLiveMessages(restoredMessages, preservedLive)
+}
+
 function mergeColdRestoredHistoryIntoLiveMessages(
   restoredMessages: UIMessage[],
   liveMessages: UIMessage[],
@@ -2561,10 +2654,14 @@ function scheduleCollaborationHistoryRefresh(sessionId: string): void {
     const session = store.sessions[sessionId]
     if (!session || session.chatState !== 'idle') return
     if (session.historyBootstrapDisabled === true || session.awaitingReconnectSync === true) return
-    void store.reloadHistory(sessionId, {
-      messages: session.messages,
-      backgroundAgentTasks: session.backgroundAgentTasks,
-    })
+    void store.reloadHistory(
+      sessionId,
+      {
+        messages: session.messages,
+        backgroundAgentTasks: session.backgroundAgentTasks,
+      },
+      { preserveLiveMessages: true },
+    )
   }, 1200))
 }
 
@@ -2585,10 +2682,14 @@ function reconcileCompletedTranscriptHistory(
     return
   }
 
-  void get().reloadHistory(sessionId, {
-    messages: session.messages,
-    backgroundAgentTasks: session.backgroundAgentTasks,
-  })
+  void get().reloadHistory(
+    sessionId,
+    {
+      messages: session.messages,
+      backgroundAgentTasks: session.backgroundAgentTasks,
+    },
+    { preserveLiveMessages: true },
+  )
 }
 
 function normalizeMemoryEventFiles(data: unknown): MemoryEventFile[] {
@@ -2630,7 +2731,7 @@ function buildAgentCompletionNotification(
   const lastAssistant = [...messages].reverse().find((message) => message.type === 'assistant_text')
   const suffix = preview.length > AGENT_COMPLETION_NOTIFICATION_PREVIEW_CHARS ? '...' : ''
   return {
-    title: 'Claude Code Haha 已完成回复',
+    title: 'cc-haha 已完成回复',
     body: preview.slice(0, AGENT_COMPLETION_NOTIFICATION_PREVIEW_CHARS) + suffix,
     dedupeKey: `agent-completion:${sessionId}:${lastAssistant?.id ?? Date.now()}`,
   }
@@ -3917,24 +4018,32 @@ export const useChatStore = create<ChatStore>((setState, get) => {
         ? ''
         : options?.displayContent?.trim() || content.trim()
     const modelFacingContent = buildModelContent(content, attachments)
-    const visibleAttachments = options?.displayAttachments ?? attachments
+    const visibleAttachments: DisplayAttachmentRef[] | undefined = options?.displayAttachments ?? attachments
     const uiAttachments: UIAttachment[] | undefined =
       visibleAttachments && visibleAttachments.length > 0
-        ? visibleAttachments.map((a) => ({
-            type: a.type,
-            name: a.name || a.path || a.mimeType || a.type,
-            path: a.path,
-            data: a.data,
-            mimeType: a.mimeType,
-            lineStart: a.lineStart,
-            lineEnd: a.lineEnd,
-            diffSide: a.diffSide,
-            hunkId: a.hunkId,
-            note: a.note,
-            quote: a.quote,
-            referenceKind: a.referenceKind,
-            selectionNumber: a.selectionNumber,
-          }))
+        ? visibleAttachments.map((a) => {
+            const previewUrl = a.previewUrl ?? (
+              a.type === 'image' && !a.data && a.path
+                ? getCachedDesktopImagePreview(a.path)
+                : undefined
+            )
+            return {
+              type: a.type,
+              name: a.name || a.path || a.mimeType || a.type,
+              path: a.path,
+              data: a.data,
+              ...(previewUrl ? { previewUrl } : {}),
+              mimeType: a.mimeType,
+              lineStart: a.lineStart,
+              lineEnd: a.lineEnd,
+              diffSide: a.diffSide,
+              hunkId: a.hunkId,
+              note: a.note,
+              quote: a.quote,
+              referenceKind: a.referenceKind,
+              selectionNumber: a.selectionNumber,
+            }
+          })
         : undefined
 
     const taskStore = useCLITaskStore.getState()
@@ -4951,9 +5060,18 @@ export const useChatStore = create<ChatStore>((setState, get) => {
               uiMessages,
               session.messages === sessionAtFetchStart?.messages
                 ? dropDuplicateTranscriptTextMessages(
-                    mergeRestoredTranscriptMessageIds(session.messages, uiMessages),
+                    mergeRestoredErrorTranscriptIds(
+                      mergeRestoredTranscriptMessageIds(session.messages, uiMessages),
+                      uiMessages,
+                    ),
                   )
                 : session.messages,
+            )
+          : options?.preserveLiveMessages
+          ? mergeNonDestructiveHistoryReload(
+              uiMessages,
+              session.messages,
+              liveGoalEventsWhileLoading,
             )
           : liveGoalEventsWhileLoading.length > 0
           ? mergeColdRestoredHistoryIntoLiveMessages(
@@ -5626,10 +5744,14 @@ export const useChatStore = create<ChatStore>((setState, get) => {
           ) {
             // A terminal task event may have been persisted while this renderer
             // was offline. Reconcile it without overwriting a newly started turn.
-            void get().reloadHistory(sessionId, {
-              messages: session.messages,
-              backgroundAgentTasks: session.backgroundAgentTasks,
-            })
+            void get().reloadHistory(
+              sessionId,
+              {
+                messages: session.messages,
+                backgroundAgentTasks: session.backgroundAgentTasks,
+              },
+              { preserveLiveMessages: true },
+            )
           } else if (!historyBootstrapDisabled && shouldBackfillSessionHistory) {
             // The connection-state callback advances the lifecycle on an
             // automatic reconnect. Wait for sync_state before choosing the
@@ -5683,10 +5805,14 @@ export const useChatStore = create<ChatStore>((setState, get) => {
             void get().loadHistory(sessionId, { mode: 'terminal-reconnect' })
           }
         } else if (reconciledSession && !reconciledSession.historyBootstrapDisabled) {
-          void get().reloadHistory(sessionId, {
-            messages: reconciledSession.messages,
-            backgroundAgentTasks: reconciledSession.backgroundAgentTasks,
-          })
+          void get().reloadHistory(
+            sessionId,
+            {
+              messages: reconciledSession.messages,
+              backgroundAgentTasks: reconciledSession.backgroundAgentTasks,
+            },
+            { preserveLiveMessages: true },
+          )
         }
         break
       }
@@ -6276,7 +6402,7 @@ export const useChatStore = create<ChatStore>((setState, get) => {
           dedupeKey: `permission:${msg.requestId}`,
           cooldownScope: 'permission-prompt',
           requestAttention: true,
-          title: 'Claude Code Haha 需要你的确认',
+          title: 'cc-haha 需要你的确认',
           body: msg.displayName && msg.toolName
             ? `${msg.displayName} 请求使用 ${msg.toolName}，正在等待允许。`
             : msg.toolName
@@ -6371,7 +6497,7 @@ export const useChatStore = create<ChatStore>((setState, get) => {
           dedupeKey: `computer-use-permission:${msg.requestId}`,
           cooldownScope: 'permission-prompt',
           requestAttention: true,
-          title: 'Claude Code Haha 需要你的确认',
+          title: 'cc-haha 需要你的确认',
           body: msg.request.reason || '操作电脑正在等待允许。',
           target: { type: 'session', sessionId },
         })
@@ -6563,7 +6689,6 @@ export const useChatStore = create<ChatStore>((setState, get) => {
         const notification = marker
           ? buildAgentCompletionNotification(sessionId, finalMessages, text)
           : null
-        const hasRunningBackgroundAgents = hasRunningBackgroundTasks(session.backgroundAgentTasks)
         if (session.elapsedTimer) clearInterval(session.elapsedTimer)
         pendingGuidedMessageStash.delete(sessionId)
         set(state => ({
@@ -6593,7 +6718,7 @@ export const useChatStore = create<ChatStore>((setState, get) => {
             historyMutationEpoch: (current.historyMutationEpoch ?? 0) + 1,
           })),
         }))
-        useTabStore.getState().updateTabStatus(sessionId, hasRunningBackgroundAgents ? 'running' : 'idle')
+        syncIdleTabStatus(sessionId, session.backgroundAgentTasks)
         if (notification) {
           void notifyDesktop({
             dedupeKey: notification.dedupeKey,
@@ -8987,7 +9112,7 @@ function appendOptimisticQueuedUserMessage(
 ): UIMessage[] {
   const displayContent = message.displayContent.trim()
   const modelContent = message.content.trim()
-  const attachments = mapQueuedDisplayAttachments(message.displayAttachments)
+  const attachments = mapQueuedDisplayAttachments(message.displayAttachments ?? message.attachments)
   if (!displayContent && !attachments) return messages
 
   return [
@@ -9005,24 +9130,32 @@ function appendOptimisticQueuedUserMessage(
   ]
 }
 
-function mapQueuedDisplayAttachments(attachments?: AttachmentRef[]): UIAttachment[] | undefined {
+function mapQueuedDisplayAttachments(attachments?: DisplayAttachmentRef[]): UIAttachment[] | undefined {
   if (!attachments?.length) return undefined
-  return attachments.map((attachment) => ({
-    type: attachment.type,
-    name: attachment.name || attachment.path || attachment.mimeType || attachment.type,
-    path: attachment.path,
-    data: attachment.data,
-    mimeType: attachment.mimeType,
-    isDirectory: attachment.isDirectory,
-    lineStart: attachment.lineStart,
-    lineEnd: attachment.lineEnd,
-    diffSide: attachment.diffSide,
-    hunkId: attachment.hunkId,
-    note: attachment.note,
-    quote: attachment.quote,
-    referenceKind: attachment.referenceKind,
-    selectionNumber: attachment.selectionNumber,
-  }))
+  return attachments.map((attachment) => {
+    const previewUrl = attachment.previewUrl ?? (
+      attachment.type === 'image' && !attachment.data && attachment.path
+        ? getCachedDesktopImagePreview(attachment.path)
+        : undefined
+    )
+    return {
+      type: attachment.type,
+      name: attachment.name || attachment.path || attachment.mimeType || attachment.type,
+      path: attachment.path,
+      data: attachment.data,
+      ...(previewUrl ? { previewUrl } : {}),
+      mimeType: attachment.mimeType,
+      isDirectory: attachment.isDirectory,
+      lineStart: attachment.lineStart,
+      lineEnd: attachment.lineEnd,
+      diffSide: attachment.diffSide,
+      hunkId: attachment.hunkId,
+      note: attachment.note,
+      quote: attachment.quote,
+      referenceKind: attachment.referenceKind,
+      selectionNumber: attachment.selectionNumber,
+    }
+  })
 }
 
 function findCurrentTurnUserMessageIndex(

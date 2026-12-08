@@ -8,6 +8,7 @@ export type ApiRequestContext = {
   requestKind?: H5RequestKind
   remoteDeviceId?: string
   remoteDeviceExpiresAt?: number
+  serverPort?: number
 }
 // `nextPromptSuggestionsEnabled` is readable so a remote desktop-class browser,
 // which asks for suggestions on its session socket, also renders them; turning
@@ -17,7 +18,7 @@ const WRITE_SETTINGS = new Set(['language', 'chatSendBehavior', 'alwaysThinkingE
 const REMOTE_BROWSER_USE_WRITE_KEYS = new Set(['enabled', 'preferredTarget', 'consentAcceptedAt'])
 const REMOTE_BROWSER_USE_TARGETS = new Set(['auto', 'workspace', 'chrome'])
 const REMOTE_BROWSER_USE_PUBLIC_KEYS = ['enabled', 'preferredTarget', 'consentAcceptedAt', 'updatedAt'] as const
-const RESERVED_PROVIDER_PATHS = new Set(['settings', 'cc-switch', 'test', 'models', 'presets', 'auth-status', 'official', 'reorder'])
+const RESERVED_PROVIDER_PATHS = new Set(['settings', 'cc-switch', 'test', 'models', 'presets', 'auth-status', 'official', 'reorder', 'import'])
 const REMOTE_COMPATIBILITY_KEYS = new Set(['maxOutputTokens', 'outputTokenLimit', 'outputTokenField', 'serviceTier', 'sampling', 'reasoning', 'parallelTools', 'structuredOutput'])
 
 /** The browser replaces the fields it can edit, while hidden extensions stay on the desktop. */
@@ -99,7 +100,7 @@ export function validateRemoteSettingsPatch(input: Record<string, unknown>): boo
 export function projectRemoteProvider(provider: SavedProvider) {
   const publicKeys = [
     'id', 'presetId', 'name', 'authStrategy', 'baseUrl', 'apiFormat', 'runtimeKind', 'models',
-    'model1mSupport', 'autoCompactWindow', 'modelContextWindows', 'toolSearchEnabled',
+    'model1mSupport', 'autoCompactWindow', 'autoCompactPercent', 'modelContextWindows', 'toolSearchEnabled',
     'disableExperimentalBetas', 'supportsNestedToolResultMedia', 'notes',
   ] as const
   return {

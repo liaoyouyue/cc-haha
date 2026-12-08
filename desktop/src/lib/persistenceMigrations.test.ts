@@ -719,6 +719,7 @@ describe('desktop persistence migrations', () => {
     // Idempotent on second run
     expect(runDesktopPersistenceMigrations().migratedKeys).toEqual([])
   })
+
   test('upgrades a frozen schema-9 install with completion sound off, preserves explicit opt-in, and normalizes invalid values', () => {
     window.localStorage.setItem(DESKTOP_PERSISTENCE_VERSION_KEY, '9')
     window.localStorage.setItem('cc-haha-theme', 'white')

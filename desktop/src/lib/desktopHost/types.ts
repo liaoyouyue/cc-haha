@@ -582,6 +582,116 @@ export type ServerConnectionTestResult = {
   error?: string
 }
 
+export type ServerPairingClaimInput = {
+  baseUrl: string
+  code: string
+  deviceName?: string
+}
+
+export type ServerPairingClaimResult = {
+  ok: boolean
+  latencyMs: number
+  serverUrl: string
+  token?: string
+  tokenId?: string
+  tokenName?: string
+  serverVersion?: string
+  protocolVersion?: number
+  protocolCompatible?: boolean
+  serverMode?: ServerProfileMode
+  hostInfo?: {
+    hostname: string
+    platform: string
+    arch: string
+    osRelease?: string
+  }
+  capabilities?: Record<string, boolean>
+  workspaceRoots?: string[]
+  insecurePublicHttp?: boolean
+  code?: string
+  error?: string
+}
+
+export type ParsedServerConnectInput = {
+  baseUrl: string
+  name?: string
+  defaultWorkDir?: string
+  token?: string
+  pairCode?: string
+}
+
+export type LocalProviderSyncCandidate = {
+  id: string
+  name: string
+  presetId: string
+  baseUrl: string
+  apiFormat: string
+  hasLocalProxy: boolean
+  hasPrivateLanBaseUrl?: boolean
+  portability: 'ready' | 'local-only'
+  reason?: string
+}
+
+export type LocalSkillSyncCandidate = {
+  name: string
+  description: string
+  rootFlavor: 'claude' | 'agents'
+  lane: 'market' | 'pure-markdown' | 'script-review'
+  marketId?: string
+  marketSource?: string
+  marketOwner?: string
+  incompatibleReason?: string
+  fileCount: number
+  warnings: string[]
+}
+
+export type LocalMcpSyncCandidate = {
+  name: string
+  transport: 'http' | 'sse' | 'stdio'
+  command?: string
+  portability: 'ready' | 'needs-preflight' | 'script-review' | 'local-only'
+  reason?: string
+  config: Record<string, unknown>
+}
+
+export type LocalConfigSyncInventory = {
+  providers: LocalProviderSyncCandidate[]
+  localOAuth: {
+    claude: boolean
+    openai: boolean
+    grok: boolean
+    deepseek: boolean
+  }
+  skills: LocalSkillSyncCandidate[]
+  mcpServers: LocalMcpSyncCandidate[]
+  portableSettings: Record<string, unknown>
+}
+
+export type LocalSkillUploadBundle = {
+  name: string
+  files: Array<{
+    path: string
+    contentBase64: string
+    executable?: boolean
+  }>
+  totalBytes: number
+}
+
+export type OAuthLoopbackStartInput = {
+  callbackPath: string
+  preferredPort?: number
+}
+
+export type OAuthLoopbackStartResult = {
+  relayId: string
+  port: number
+  redirectUri: string
+}
+
+export type OAuthLoopbackWaitResult =
+  | { ok: true; code: string; state: string; rawUrl: string }
+  | { ok: false; error: string }
+
 export type LocalRuntimeBusyState = {
   localRunning: boolean
   activeTasks: number
@@ -631,15 +741,51 @@ export type DesktopLaunchAtLoginOptions = {
   openAtLogin: boolean
   openAsHidden?: boolean
 }
+export type DesktopHostTunnelMode = 'quick' | 'named'
+
+export type DesktopHostTunnelStartInput = {
+  mode: DesktopHostTunnelMode
+  tunnelToken?: string
+  customUrl?: string
+  keepAwake?: boolean
+}
+
+export type DesktopHostTunnelStatus = {
+  running: boolean
+  starting: boolean
+  mode: DesktopHostTunnelMode
+  publicUrl: string | null
+  targetPort: number | null
+  keepAwake: boolean
+  error: string | null
+  errorCode: 'runtime' | 'network' | 'configuration' | 'proxy' | 'token' | 'route' | null
+}
+
 export type DesktopHost = {
   serverProfiles: {
     getState(): Promise<ServerProfilesState>
     save(input: ServerProfileSaveInput): Promise<{ profile: ServerProfileSummary; state: ServerProfilesState }>
     delete(id: string): Promise<{ state: ServerProfilesState; switchedToLocal: boolean; serverUrl?: string; authToken?: string | null }>
     testConnection(input: ServerConnectionTestInput): Promise<ServerConnectionTestResult>
+    claimPairing(input: ServerPairingClaimInput): Promise<ServerPairingClaimResult>
     switchProfile(options: ServerSwitchOptions): Promise<ServerSwitchResult>
     stopLocalSidecar(): Promise<ServerProfilesState>
     onProfileChanged(handler: (state: ServerProfilesState) => void): Promise<DesktopHostUnlisten>
+  }
+  hostTunnel?: {
+    getStatus(): Promise<DesktopHostTunnelStatus>
+    start(input: DesktopHostTunnelStartInput): Promise<DesktopHostTunnelStatus>
+    stop(): Promise<DesktopHostTunnelStatus>
+    setKeepAwake(enabled: boolean): Promise<DesktopHostTunnelStatus>
+    onStatusChanged?(handler: (status: DesktopHostTunnelStatus) => void): Promise<DesktopHostUnlisten>
+  }
+  localSync?: {
+    scan(): Promise<LocalConfigSyncInventory>
+    readProviders(ids: string[]): Promise<Array<Record<string, unknown>>>
+    readSkillBundle(input: { name: string; rootFlavor: 'claude' | 'agents' }): Promise<LocalSkillUploadBundle>
+    startOAuthRelay(input: OAuthLoopbackStartInput): Promise<OAuthLoopbackStartResult>
+    waitOAuthRelay(input: { relayId: string; timeoutMs?: number }): Promise<OAuthLoopbackWaitResult>
+    cancelOAuthRelay(relayId: string): Promise<void>
   }
   publicAccess: {
     getStatus(): Promise<DesktopPublicAccessStatus>
@@ -682,6 +828,8 @@ export type DesktopHost = {
   }
   files: {
     getPathForFile(file: File): string
+    /** Reads a local image and returns a small data-URL thumbnail, or null. */
+    readImagePreview(filePath: string): Promise<string | null>
   }
   events: {
     listen<T>(eventName: string, handler: (payload: T) => void): Promise<DesktopHostUnlisten>

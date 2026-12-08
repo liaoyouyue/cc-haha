@@ -1,8 +1,10 @@
 import { readProviderEnvForModel } from './providerEnvScope.js'
-import { getProviderRuntimeEnvironment } from '../../services/api/providerRuntimeContext.js'
 
 export const MODEL_CONTEXT_WINDOWS_ENV_KEY = 'CLAUDE_CODE_MODEL_CONTEXT_WINDOWS'
 export const AUTO_COMPACT_WINDOW_ENV_KEY = 'CLAUDE_CODE_AUTO_COMPACT_WINDOW'
+export const AUTO_COMPACT_PERCENT_ENV_KEY = 'CLAUDE_AUTOCOMPACT_PCT_OVERRIDE'
+export const AUTO_COMPACT_PERCENT_MIN = 10
+export const AUTO_COMPACT_PERCENT_MAX = 100
 export const MODEL_CONTEXT_WINDOW_MIN = 16_000
 export const MODEL_CONTEXT_WINDOW_MAX = 10_000_000
 /**
@@ -176,12 +178,9 @@ export function getModelContextWindowFromEnvValue(
 }
 
 function parseConfiguredContextWindows(model: string): Record<string, number> {
-  // The running provider's own environment wins: an agent pointed at another
-  // provider must read that provider's windows. Without one, fall back to the
-  // route the model maps to, so a gateway serving many models still gets each
-  // model's own window.
-  const raw = getProviderRuntimeEnvironment()[MODEL_CONTEXT_WINDOWS_ENV_KEY]
-    ?? readProviderEnvForModel(model, MODEL_CONTEXT_WINDOWS_ENV_KEY)
+  // The model's own route wins; without one, the running provider's environment
+  // (see readProviderEnvForModel), so a gateway still gets each model's window.
+  const raw = readProviderEnvForModel(model, MODEL_CONTEXT_WINDOWS_ENV_KEY)
   if (!raw?.trim()) {
     return {}
   }

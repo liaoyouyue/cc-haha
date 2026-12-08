@@ -1,21 +1,20 @@
 import { feature } from 'bun:bundle'
-import { getProviderRuntimeEnvironment } from '../api/providerRuntimeContext.js'
 import { markPostCompaction } from 'src/bootstrap/state.js'
 import { getSdkBetas } from '../../bootstrap/state.js'
 import type { QuerySource } from '../../constants/querySource.js'
 import type { ToolUseContext } from '../../Tool.js'
 import type { Message } from '../../types/message.js'
 import { getGlobalConfig } from '../../utils/config.js'
-import { getContextWindowForModel, has1mContext } from '../../utils/context.js'
+import { getEffectiveModelContextWindow } from '../../utils/context.js'
+import { AUTO_COMPACT_PERCENT_ENV_KEY } from '../../utils/model/modelContextWindows.js'
+import { readProviderEnvForModel } from '../../utils/model/providerEnvScope.js'
 import { logForDebugging } from '../../utils/debug.js'
 import { isEnvTruthy } from '../../utils/envUtils.js'
 import { hasExactErrorMessage } from '../../utils/errors.js'
 import type { CacheSafeParams } from '../../utils/forkedAgent.js'
 import { logError } from '../../utils/log.js'
 import { findLastCompactBoundaryIndex } from '../../utils/messages.js'
-import { getOpenAICodexContextWindowForModel } from '../../services/openaiAuth/models.js'
 import { roughContextTokenCountEstimation } from '../../services/tokenEstimation.js'
-import { getConfiguredOrBuiltInModelContextWindow } from '../../utils/model/modelContextWindows.js'
 import { jsonStringify } from '../../utils/slowOperations.js'
 import { getToolSchemaCache } from '../../utils/toolSchemaCache.js'
 import {
@@ -47,27 +46,7 @@ const MAX_SUMMARY_RESERVE_CONTEXT_FRACTION = 0.25
 
 // Returns the context window size minus the max output tokens for the model
 export function getEffectiveContextWindowSize(model: string): number {
-  let contextWindow = getContextWindowForModel(model, getSdkBetas())
-
-  const autoCompactWindow = getProviderRuntimeEnvironment().CLAUDE_CODE_AUTO_COMPACT_WINDOW
-  if (autoCompactWindow) {
-    const parsed = parseInt(autoCompactWindow, 10)
-    if (!isNaN(parsed) && parsed > 0) {
-      // For models with a known window (configured, built-in, [1m], or Codex
-      // catalog) the global override can only lower it — a 1M value left over
-      // from another provider's preset must not pin a smaller model above its
-      // provider's hard cap, where auto-compact never fires (#1162). Unknown
-      // models resolve to the 200K default, and this env is the only way to
-      // declare their real window, so there it applies directly.
-      const hasKnownWindow =
-        has1mContext(model) ||
-        getConfiguredOrBuiltInModelContextWindow(model) !== undefined ||
-        getOpenAICodexContextWindowForModel(model) != null
-      contextWindow = hasKnownWindow
-        ? Math.min(contextWindow, parsed)
-        : parsed
-    }
-  }
+  const contextWindow = getEffectiveModelContextWindow(model, getSdkBetas())
 
   const reservedTokensForSummary = Math.min(
     getMaxOutputTokensForModel(model),
@@ -169,6 +148,7 @@ export function getRapidRefillDecision(
 }
 
 export function getAutoCompactThreshold(model: string): number {
+  const contextWindow = getEffectiveModelContextWindow(model, getSdkBetas())
   const effectiveContextWindow = getEffectiveContextWindowSize(model)
 
   // The fixed 13K buffer is larger than some supported context windows. Cap it
@@ -180,13 +160,16 @@ export function getAutoCompactThreshold(model: string): number {
   )
   const autocompactThreshold = effectiveContextWindow - autoCompactBuffer
 
-  // Override for easier testing of autocompact
-  const envPercent = process.env.CLAUDE_AUTOCOMPACT_PCT_OVERRIDE
+  // Percentage threshold (provider setting or env override): compute against
+  // the model's context window (so 40% of 1M = 400K, matching the UI meter)
+  // while clamping to autocompactThreshold so compaction always keeps summary
+  // output and buffer headroom (#2098).
+  const envPercent = readProviderEnvForModel(model, AUTO_COMPACT_PERCENT_ENV_KEY)
   if (envPercent) {
     const parsed = parseFloat(envPercent)
     if (!isNaN(parsed) && parsed > 0 && parsed <= 100) {
       const percentageThreshold = Math.floor(
-        effectiveContextWindow * (parsed / 100),
+        contextWindow * (parsed / 100),
       )
       return Math.min(percentageThreshold, autocompactThreshold)
     }
