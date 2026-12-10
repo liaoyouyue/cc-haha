@@ -147,6 +147,7 @@ import {
   installFullScreenKey,
   installMacosWindowButtonsSync,
   installWindowLifecycle,
+  installWindowsDragHitTestRefresh,
   readWindowState,
   refreshWindowsDragHitTest,
   restoreWindowMaximized,
@@ -1771,6 +1772,10 @@ async function createMainWindow() {
   })
   installFullScreenKey(mainWindow, process.platform)
   installMacosWindowButtonsSync(mainWindow, process.platform)
+  // The one-shot refresh below only covers the first frameless show; the
+  // native drag map also goes stale on every later window state change, so
+  // keep it re-armed from window events as well.
+  installWindowsDragHitTestRefresh(mainWindow)
 
   const window = mainWindow
   setNotificationBadge = createNotificationBadge({
