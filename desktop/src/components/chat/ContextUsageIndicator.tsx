@@ -10,7 +10,7 @@ import type { ChatState } from '../../types/chat'
 import { useMobileViewport } from '../../hooks/useMobileViewport'
 import { useDismissable } from '../../hooks/useDismissable'
 import { isDesktopRuntime } from '../../lib/desktopRuntime'
-import { deriveSessionUsageMetrics, formatTokensPerSecond } from '../../lib/sessionUsageMetrics'
+import { deriveSessionUsageMetrics, formatTokensPerSecond, formatTtftMs } from '../../lib/sessionUsageMetrics'
 import { pushRateSample, streamRate, type RateSample } from '../../lib/streamRate'
 import { useChatStore } from '../../stores/chatStore'
 import { useContextUsageStore, type ContextUsageRevision } from '@/stores/contextUsageStore'
@@ -481,7 +481,22 @@ export const ContextUsageIndicator = forwardRef<ContextUsageIndicatorHandle, Pro
     const metrics = deriveSessionUsageMetrics(displayUsage)
     // A session with nothing produced yet has no honest answer for any of these rows; showing an
     // empty block (or a 0 tok/s) would read as a measurement rather than an absence.
-    if (metrics.totalTokens === 0) return null
+    if (metrics.totalTokens === 0 && metrics.avgTtftMs === null) return null
+    let ttftTooltip: string | undefined
+    if (metrics.avgTtftMs !== null) {
+      const avg = formatTtftMs(metrics.avgTtftMs)
+      if (metrics.ttftCount > 1 && metrics.lastTtftMs !== null) {
+        ttftTooltip = t('contextIndicator.sessionTtftTooltipMulti', {
+          avg,
+          latest: formatTtftMs(metrics.lastTtftMs),
+          count: metrics.ttftCount,
+        })
+      } else if (metrics.ttftCount > 1) {
+        ttftTooltip = t('contextIndicator.sessionTtftTooltipAvg', { avg, count: metrics.ttftCount })
+      } else {
+        ttftTooltip = t('contextIndicator.sessionTtftTooltipSingle', { avg })
+      }
+    }
     // The measured rate divides the last turn's output by the time the model
     // spent emitting it — a real number, not the API average that includes
     // prefill. No timed stream (non-streaming fallback, old CLI) means no rate.
@@ -496,6 +511,8 @@ export const ContextUsageIndicator = forwardRef<ContextUsageIndicatorHandle, Pro
       tokensPerSecond: metrics.tokensPerSecond,
       measuredRate,
       ttftMs: turnTiming && turnTiming.ttft_ms > 0 ? turnTiming.ttft_ms : null,
+      avgTtftMs: metrics.avgTtftMs,
+      ttftTooltip,
       inputTokens: displayUsage.totalInputTokens,
       outputTokens: displayUsage.totalOutputTokens,
       cacheReadTokens: displayUsage.totalCacheReadInputTokens,
@@ -509,7 +526,7 @@ export const ContextUsageIndicator = forwardRef<ContextUsageIndicatorHandle, Pro
       liveRate: estimatedRate ?? measuredRate,
       costDisplay: displayUsage.costDisplay,
     }
-  }, [displayUsage, estimatedRate, turnTiming, sessionState?.tokenUsage.output_tokens, sessionState?.tokenUsage.reasoning_tokens])
+  }, [displayUsage, estimatedRate, turnTiming, sessionState?.tokenUsage.output_tokens, sessionState?.tokenUsage.reasoning_tokens, t])
 
   const detailsBody = (
     <ContextUsageDetails

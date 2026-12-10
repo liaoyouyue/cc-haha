@@ -6,6 +6,7 @@ import {
   formatCacheHitRate,
   formatCompactTokens,
   formatTokensPerSecond,
+  formatTtftMs,
 } from '../../lib/sessionUsageMetrics'
 
 type ContextCategory = {
@@ -45,6 +46,8 @@ export type ContextUsageSessionStats = {
   measuredRate: number | null
   /** Time to the first token of the last turn, in milliseconds. */
   ttftMs: number | null
+  avgTtftMs: number | null
+  ttftTooltip?: string
   /** Pre-formatted by the server (unknown-model sessions included), displayed verbatim. */
   costDisplay: string
 }
@@ -136,12 +139,6 @@ function UsageMeter({
 }
 
 /** Time to first token: `0.42s` — sub-second precision is the interesting range. */
-function formatTtft(ms: number): string {
-  if (!Number.isFinite(ms) || ms < 0) return '--'
-  if (ms < 1000) return `${Math.round(ms)}ms`
-  return `${(ms / 1000).toFixed(2)}s`
-}
-
 /**
  * The four numbers a user watches while a session runs, paired in a 2×2 grid:
  * top row = responsiveness (generation speed & TTFT), bottom row = efficiency (cache hit & cost).
@@ -150,10 +147,12 @@ function SessionStatGrid({
   stats,
   labels,
   density,
+  showTtftDetail = false,
 }: {
   stats: ContextUsageSessionStats
   labels: ContextUsageDetailsProps['labels']
   density: 'compact' | 'comfortable'
+  showTtftDetail?: boolean
 }) {
   const labelClass = 'truncate text-xs text-[var(--color-text-tertiary)]'
   const tokenRows: Array<[string, number]> = [
@@ -215,10 +214,15 @@ function SessionStatGrid({
           </div>
         ))}
         <div className="min-w-0">
-          <div className={labelClass}>{labels.ttft}</div>
-          <div className={`${valueClass} truncate`} data-testid="session-ttft">
-            {stats.ttftMs === null ? '--' : formatTtft(stats.ttftMs)}
+          <div className={labelClass}>{labels.sessionTtft}</div>
+          <div className={valueClass} data-testid="session-ttft" title={stats.ttftTooltip}>
+            {stats.avgTtftMs === null ? '--' : formatTtftMs(stats.avgTtftMs)}
           </div>
+          {showTtftDetail && stats.ttftTooltip && (
+            <div data-testid="session-ttft-detail" className="mt-0.5 text-[11px] leading-4 text-[var(--color-text-tertiary)]">
+              {stats.ttftTooltip}
+            </div>
+          )}
         </div>
       </div>
     </div>
@@ -342,6 +346,7 @@ function ReadyBody({
           stats={sessionStats}
           labels={labels}
           density={density}
+          showTtftDetail={variant === 'sheet'}
         />
       )}
 
@@ -423,7 +428,7 @@ export function ContextUsageDetails({
         // fast, how much, how cached" honestly, so the stat grid renders here
         // rather than disappearing with the unavailable context body.
         <div className={variant === 'sheet' ? 'mt-4' : 'mt-3'}>
-          <SessionStatGrid stats={sessionStats} labels={labels} density={variant === 'sheet' ? 'comfortable' : 'compact'} />
+          <SessionStatGrid stats={sessionStats} labels={labels} density={variant === 'sheet' ? 'comfortable' : 'compact'} showTtftDetail={variant === 'sheet'} />
         </div>
       )}
       <div className={variant === 'sheet'
