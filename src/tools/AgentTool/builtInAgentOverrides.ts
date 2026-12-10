@@ -68,9 +68,12 @@ export function resolveBuiltInAgentOverrides(): Map<
         typeof entry.model === 'string' && entry.model.trim().length > 0
           ? entry.model.trim()
           : undefined
-      const providerId = typeof entry.providerId === 'string' && entry.providerId.trim()
-        ? entry.providerId.trim()
-        : undefined
+      const providerRaw = typeof entry.provider === 'string' && entry.provider.trim()
+        ? entry.provider.trim()
+        : typeof entry.providerId === 'string' && entry.providerId.trim()
+          ? entry.providerId.trim()
+          : undefined
+      const providerId = providerRaw
       const effort = parseEffortValue(entry.effort)
       if (model === undefined && effort === undefined && providerId === undefined) continue
 

@@ -125,18 +125,18 @@ describe('ShareImageDialog', () => {
     // The image is drawn in the chosen palette, whatever theme the app shows.
     const themeUsed = renderShareImageMock.mock.calls[renderShareImageMock.mock.calls.length - 1]![0].theme
     expect(themeUsed).toHaveProperty('series')
-    expect(themeUsed.series).toHaveLength(5)
+    expect(themeUsed.series).toHaveLength(9)
   })
 
-  it('offers every theme, led by "follow the current one"', async () => {
+  it('offers the white and dark themes, led by "follow the current one"', async () => {
     renderDialog()
     await settle()
 
     const select = screen.getByLabelText('Image theme') as HTMLSelectElement
     expect(Array.from(select.options).map((option) => option.value)).toEqual([
-      'current', 'white', 'paper', 'warm-classic', 'celadon', 'dark', 'ink-blue', 'neutral-dark',
+      'current', 'white', 'dark',
     ])
-    expect(screen.getByRole('option', { name: 'Neutral Dark' })).toHaveValue('neutral-dark')
+    expect(screen.getByRole('option', { name: 'Dark' })).toHaveValue('dark')
     expect(select.value).toBe('current')
   })
 
