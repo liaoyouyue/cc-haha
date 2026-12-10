@@ -65,6 +65,7 @@ import type { ProviderPreset } from '../../types/providerPreset'
 import { normalizeProviderBaseUrl, presetMatchesBaseUrl, selectableProviderPresets } from '../../config/providerPresets'
 import { isValidHttpProxyUrl } from './shared'
 import { AntigravityProviderCard } from './AntigravityProviderCard'
+import { ProviderHealthPanel } from '../../components/settings/ProviderHealthPanel'
 import {
   highlightSegments,
   initialProviderTab,
@@ -318,6 +319,7 @@ export function ProviderSettings({ browserMode = false }: { browserMode?: boolea
     activateProvider,
     activateOfficial,
     testProvider,
+    updateProvider,
   } = useProviderStore()
   const fetchSettings = useSettingsStore((s) => s.fetchAll)
   const t = useTranslation()
@@ -411,6 +413,19 @@ export function ProviderSettings({ browserMode = false }: { browserMode?: boolea
     setActionFailed(false)
     try { await activateProvider(id); await fetchSettings() }
     catch { setActionFailed(true) }
+  }
+
+  /** Points a provider's main slot at a model that the health probe found working. */
+  const handleUseModel = async (providerId: string, modelId: string) => {
+    setActionFailed(false)
+    const provider = providers.find((item) => item.id === providerId)
+    if (!provider) return
+    try {
+      await updateProvider(providerId, { models: { ...provider.models, main: modelId } })
+      await fetchSettings()
+    } catch {
+      setActionFailed(true)
+    }
   }
 
   const handleActivateOfficial = async () => {
@@ -581,6 +596,9 @@ export function ProviderSettings({ browserMode = false }: { browserMode?: boolea
         )}
         result={test && !test.loading && test.result ? (
           <ProviderTestResultLines result={test.result} />
+        ) : null}
+        healthPanel={!browserMode ? (
+          <ProviderHealthPanel provider={provider} onUseModel={handleUseModel} />
         ) : null}
         secondaryActions={!isActive ? (
           <>
@@ -805,6 +823,7 @@ type SortableProviderCardProps = {
   subtitle: ReactNode
   badges?: ReactNode
   result?: ReactNode
+  healthPanel?: ReactNode
   /** Always-visible actions (Test, Edit). */
   actions?: ReactNode
   /** Rarely-wanted actions (Set default, Delete), revealed on hover or keyboard focus. */
@@ -837,6 +856,7 @@ function SortableProviderCard({
   subtitle,
   badges,
   result,
+  healthPanel,
   actions,
   secondaryActions,
   modelChips,
@@ -943,6 +963,7 @@ function SortableProviderCard({
       {matchNote && <div className={cx('min-w-0 basis-full', CARD_TEXT_INDENT)}>{matchNote}</div>}
       {statusLine && <div className={cx('min-w-0 basis-full', CARD_TEXT_INDENT)}>{statusLine}</div>}
       {result && <div className={cx('basis-full', CARD_TEXT_INDENT)}>{result}</div>}
+      {healthPanel && <div className={cx('basis-full', CARD_TEXT_INDENT)}>{healthPanel}</div>}
       {modelChips && <div className={cx('basis-full', CARD_TEXT_INDENT)}>{modelChips}</div>}
       {details && <div className={cx('basis-full pt-1', CARD_TEXT_INDENT)}>{details}</div>}
     </div>

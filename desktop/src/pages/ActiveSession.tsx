@@ -42,6 +42,7 @@ import { NewSessionStarter } from '@/components/layout/NewSessionStarter'
 import { getSessionProjectKey, getSessionWorkspaceLabel } from '@/components/layout/sidebarTaskGroups'
 import { resolveProjectDisplayName, useProjectDisplayNameRevision } from '../stores/projectDisplayNameStore'
 import { MessageList } from '../components/chat/MessageList'
+import { StartupHealthCard } from '@/components/startup/StartupHealthCard'
 import { LiveAutomationPip } from '../components/chat/LiveAutomationPip'
 import { ChatInput } from '../components/chat/ChatInput'
 import { TrajectoryViewSwitch } from '../components/trajectory/TrajectoryViewSwitch'
@@ -1093,6 +1094,7 @@ export function ActiveSession({ sessionId, active = true }: { sessionId?: string
                   {t(isAntigravity ? 'empty.heroSubtitleAntigravity' : 'empty.heroSubtitle')}
                 </p>
               </div>
+              <StartupHealthCard />
             </div>
           ) : (
             <>

@@ -49,6 +49,7 @@ import {
 } from '../activity/sessionActivityModel'
 import { EMPTY_DELEGATED_SESSION_ROWS, useSessionDelegationStore } from '../../stores/sessionDelegationStore'
 import { SessionActivityButton } from '../activity/SessionActivityButton'
+import { TaskInboxButton } from '../activity/TaskInboxButton'
 import { useActivityPanelStore } from '../../stores/activityPanelStore'
 import { getSessionBrowsablePath } from '../../lib/sessionWorkspace'
 import { runsForSession, useWorkflowStore } from '../../stores/workflowStore'
@@ -805,6 +806,7 @@ export function TabBar() {
             onJump={jumpToAttention}
           />
         )}
+        <TaskInboxButton />
         {isDesktopRuntime && isActiveSessionTab && !isWorkbenchOpen && (
           <OpenProjectMenu path={openProjectPath} />
         )}

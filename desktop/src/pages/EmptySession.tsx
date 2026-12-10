@@ -1,5 +1,6 @@
 import type { AgentProfile } from '@/types/session'
 import { AgentProfileControl, type AgentProfileControlHandle } from '@/components/chat/AgentProfileControl'
+import { StartupHealthCard } from '@/components/startup/StartupHealthCard'
 import { isLeanSlashCommand, isUnsupportedLeanSlashInput } from '@/lib/agentProfile'
 import { isComposerReferenceVisible, isComposerSlashCommandVisible } from '@/lib/composerCapabilityVisibility'
 import { useCallback, useEffect, useId, useMemo, useRef, useState } from 'react'
@@ -1873,6 +1874,7 @@ export function EmptySession({ initialWorkDir = '', visible = true, draftRevisio
       <p className="text-[14px] leading-6 text-[var(--color-text-tertiary)]">
         {t(isAntigravity ? 'empty.heroSubtitleAntigravity' : 'empty.heroSubtitle')}
       </p>
+      <StartupHealthCard />
     </div>
   )
 

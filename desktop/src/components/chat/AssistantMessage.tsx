@@ -9,6 +9,10 @@ import { MessageActionBar, type MessageBranchAction } from './MessageActionBar'
 import { useMessageActionMenu } from './useMessageActionMenu'
 import { TurnCompletionStamp } from './TurnCompletionStamp'
 import type { TurnCompletion } from '../../lib/turnCompletion'
+import { ActionEvidenceNotice } from './ActionEvidenceNotice'
+import { MemoryHitNotice } from './MemoryHitNotice'
+import type { ActionEvidenceIssue } from '../../lib/actionEvidence'
+import type { MemoryHitSummary } from '../../lib/memoryHits'
 import { ImageGalleryModal } from './ImageGalleryModal'
 import { InlineImageGallery } from './InlineImageGallery'
 import { InlineVideoGallery } from './InlineVideoGallery'
@@ -58,6 +62,10 @@ type Props = {
   isTurnOutputOwner?: boolean
   /** Set only on the last reply of a finished turn: when it ended and how long it took. */
   turnCompletion?: TurnCompletion
+  /** The turn claims completion but no write landed: show the action-evidence warning. */
+  actionEvidence?: ActionEvidenceIssue
+  /** Summary of the memory files this turn touched (memory-hit visualisation). */
+  memoryHits?: MemoryHitSummary
   /** Latest turn keeps its closing action bar visible; earlier turns reveal on hover. */
   isLatestTurn?: boolean
 }
@@ -92,6 +100,8 @@ export const AssistantMessage = memo(function AssistantMessage({
   turnOutputEvidence,
   isTurnOutputOwner = true,
   turnCompletion,
+  actionEvidence,
+  memoryHits,
 }: Props) {
   const t = useTranslation()
   const workspaceSessionId = sessionId ? resolveWorkspaceSessionId(sessionId) : undefined
@@ -370,6 +380,10 @@ export const AssistantMessage = memo(function AssistantMessage({
           Being rare now, it stays visible instead of waiting for a hover.
           Mid-turn text is still copyable by selecting it (SelectableChatMessage).
         */}
+        {!isStreaming && memoryHits && <MemoryHitNotice summary={memoryHits} />}
+
+        {!isStreaming && actionEvidence && <ActionEvidenceNotice issue={actionEvidence} />}
+
         {showTurnCompletion && (
           <MessageActionBar
             copyText={actionMenu.enabled ? undefined : content}
