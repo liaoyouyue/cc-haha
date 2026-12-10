@@ -1,6 +1,6 @@
 {
   "name": "cc-haha-mobile",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "main": "expo-router/entry",
   "dependencies": {
     "@expo/vector-icons": "^15.0.2",

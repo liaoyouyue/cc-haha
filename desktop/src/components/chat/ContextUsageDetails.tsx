@@ -80,6 +80,7 @@ export type ContextUsageDetailsProps = {
     breakdown: string
     sessionCacheHit: string
     sessionSpeed: string
+    sessionTtft: string
     sessionCost: string
     sessionSpeedUnit: string
     sessionInput: string
@@ -142,8 +143,8 @@ function formatTtft(ms: number): string {
 }
 
 /**
- * The three numbers a user watches while a session runs: how fast it is generating, how much of
- * the prompt is being served from cache, and what the session has cost so far.
+ * The four numbers a user watches while a session runs, paired in a 2×2 grid:
+ * top row = responsiveness (generation speed & TTFT), bottom row = efficiency (cache hit & cost).
  */
 function SessionStatGrid({
   stats,
@@ -337,7 +338,11 @@ function ReadyBody({
       )}
 
       {sessionStats && (
-        <SessionStatGrid stats={sessionStats} labels={labels} density={density} />
+        <SessionStatGrid
+          stats={sessionStats}
+          labels={labels}
+          density={density}
+        />
       )}
 
       {categories.length > 0 && (
