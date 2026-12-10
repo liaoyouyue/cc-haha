@@ -195,7 +195,7 @@ function SessionStatGrid({
         <div className={labelClass}>{labels.sessionCacheHit}</div>
         <div className={valueClass} data-testid="session-cache-hit">
           {stats.cacheHitRate === null ? '--' : formatCacheHitRate(stats.cacheHitRate)}
-              <div className="mt-0.5 text-[10px] text-[var(--color-text-tertiary)]">
+              <div className="mt-0.5 text-[11px] text-[var(--color-text-tertiary)]">
                 {formatCompactTokens(stats.cacheReadTokens)}
               </div>
         </div>
