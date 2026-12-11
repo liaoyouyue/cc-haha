@@ -806,7 +806,7 @@ export function TabBar() {
             onJump={jumpToAttention}
           />
         )}
-        <TaskInboxButton />
+        {isDesktopRuntime && <TaskInboxButton />}
         {isDesktopRuntime && isActiveSessionTab && !isWorkbenchOpen && (
           <OpenProjectMenu path={openProjectPath} />
         )}
